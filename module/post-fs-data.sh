@@ -4,6 +4,12 @@ LOG="$MODDIR/last.log"
 CONF="/data/adb/rkp_mfr_auto.conf"
 MFR_FILE="/data/adb/rkp_mfr_auto.mfr"
 REAL_MFR_FILE="/data/adb/rkp_mfr_auto.real_mfr"
+# OMK WebUI addon handshake (paired use only; RKP and OMK each work standalone without it). RKP_ABI is the capability
+# contract version - bump it when the fields OMK relies on change; RKP_CAPS lists the features this build guarantees.
+# OMK reads ABI_FILE / the RKP_ABI line in --status and requires a minimum before it trusts REAL_MFR and the status.
+ABI_FILE="/data/adb/rkp_mfr_auto.abi"
+RKP_ABI=2
+RKP_CAPS="real_mfr status hot_apply boot_recapture"
 EXCLUDE_FILE="/data/adb/rkp_mfr_auto.exclude"
 MODE_FILE="/data/adb/rkp_mfr_auto.mode"     # "white" = whitelist mode; anything else or missing = blacklist (default)
 CAM_AUTO_FILE="/data/adb/rkp_mfr_auto.cam_auto"
@@ -1797,6 +1803,8 @@ if [ "$1" = "--status" ]; then
   echo "IS_RKP=$IS_RKP"
   echo "RKP_MFR=$MFR"
   echo "ATTEST_MFR=$ATTEST_MFR"
+  echo "RKP_ABI=$RKP_ABI"
+  echo "RKP_CAPS=$RKP_CAPS"
   echo "REAL_MFR=$(head -n 1 "$REAL_MFR_FILE" 2>/dev/null)"
   echo "CUR_MFR=$(getprop ro.product.manufacturer 2>/dev/null)"
   echo "CUR_SYSTEM_MFR=$(getprop ro.product.system.manufacturer 2>/dev/null)"
@@ -1862,6 +1870,11 @@ if [ "$1" != "--hot-apply" ]; then
   rm -f "$REBOOT_FLAG" "$IDLE_IDX_FILE" "$HOT_APPLIED_FILE" /dev/.rkp_mfr_auto_boot_dbg /dev/.rkp_mfr_auto_idle_idx 2>/dev/null
   write_boot_val "$BOOT_DBG_FILE" "$DEBUG_LOG"
 fi
+
+# Advertise this module's capability level so the OMK WebUI addon can confirm it speaks the newer contract before
+# relying on it (paired use only; RKP and OMK each work fine without this). See RKP_ABI near the top.
+printf '%s\n' "$RKP_ABI" > "$ABI_FILE"
+chmod 0644 "$ABI_FILE" 2>/dev/null
 
 if [ -z "$ZYGISK_BACKEND" ]; then
   rm -f "$MFR_FILE"
