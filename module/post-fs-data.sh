@@ -1899,29 +1899,25 @@ fi
 # tools read from $REAL_MFR_FILE, so it must never become a spoofed value. A hot apply is the danger: this running
 # session may already have spoofed ro.product.manufacturer (a keybox switch without a reboot), so the live prop can be
 # another maker's name - saving it would make, say, a Xiaomi phone report OnePlus as "real" after switching keyboxes.
-# At boot the props are the ROM's own (resetprop does not persist across reboot), so we capture then and keep the value
-# sticky; a hot apply only reads what boot saved. Capturing at boot (before this script spoofs anything) also keeps the
-# value correct if a future version starts spoofing the vendor/odm/system props that are still untouched today.
-# CUR_M is still read here because the apply logic below uses the live prop to decide whether to resetprop.
+# At boot every prop here is the ROM's own (we run before this script spoofs, and resetprop does not survive a reboot),
+# so at boot we recapture the real maker from the props and OVERWRITE any saved value - a stale one left by an odd
+# hot-switch sequence must not win, and the real maker can legitimately equal the keybox maker (a Xiaomi phone on a
+# Xiaomi keybox), so it is not excluded. Reading before any spoof also stays correct if a future version spoofs the
+# vendor/odm/system props that are untouched today. A hot apply never reads live props for this - it only reads what
+# boot saved. CUR_M is still read because the apply logic below uses the live prop to decide whether to resetprop.
 CUR_M=$(getprop ro.product.manufacturer 2>/dev/null)
 REAL_MFR=""
 if [ "$1" = "--hot-apply" ] && [ -f "$REAL_MFR_FILE" ]; then
   REAL_MFR=$(head -n 1 "$REAL_MFR_FILE" 2>/dev/null | tr -d '\r')
 else
-  if [ -n "$CUR_M" ] && [ "$CUR_M" != "$MFR" ]; then
-    REAL_MFR="$CUR_M"
-  elif [ -f "$REAL_MFR_FILE" ]; then
-    REAL_MFR=$(head -n 1 "$REAL_MFR_FILE" 2>/dev/null | tr -d '\r')
-  fi
-  if [ -z "$REAL_MFR" ] || [ "$REAL_MFR" = "$MFR" ]; then
-    for p in ro.product.system.manufacturer ro.product.odm.manufacturer ro.product.vendor.manufacturer ro.product.system_ext.manufacturer; do
-      val=$(getprop "$p" 2>/dev/null)
-      if [ -n "$val" ] && [ "$val" != "$MFR" ]; then
-        REAL_MFR="$val"
-        break
-      fi
-    done
-  fi
+  for p in ro.product.vendor.manufacturer ro.product.odm.manufacturer ro.product.system.manufacturer ro.product.system_ext.manufacturer ro.product.product.manufacturer; do
+    val=$(getprop "$p" 2>/dev/null)
+    if [ -n "$val" ]; then
+      REAL_MFR="$val"
+      break
+    fi
+  done
+  [ -z "$REAL_MFR" ] && REAL_MFR="$CUR_M"
   if [ -n "$REAL_MFR" ]; then
     printf '%s\n' "$REAL_MFR" > "$REAL_MFR_FILE"
     chmod 0644 "$REAL_MFR_FILE" 2>/dev/null
