@@ -25,6 +25,16 @@ HOT_APPLIED_FILE="/data/adb/rkp_mfr_auto.hot_applied"
 # Advanced opt-in (no WebUI switch, on purpose): when this marker file exists, per-app mode is forced
 # on any phone (see the STOCK_GLOBAL_MFR block below). Create it from a root shell to turn it on.
 PER_APP_FILE="/data/adb/rkp_mfr_auto.per_app"
+# Android 17+, only on the phones that keep ro.product.manufacturer stock (needs_stock_global): the keybox's
+# manufacturer is also written here. Nothing reads this prop by itself. The Zygisk part switches on libc's
+# "appcompat override" lookup inside Duck Detector's own process, and there every read of ro.product.manufacturer
+# (libc, getprop, Duck's own reader of the prop files) answers with this prop, while the camera service and every
+# other process keep the phone's own value. See kOverrideProp in zygisk/jni/main.cpp and issue #21.
+OVERRIDE_PROP="ro.appcompat_override.ro.product.manufacturer"
+# The same for ro.product.manufacturer_for_attestation, on any phone where that prop is not the keybox's
+# manufacturer (with Oh My Keymint it follows OMK's own identity, see ATTEST_MFR).
+OVERRIDE_ATTEST_PROP="ro.appcompat_override.ro.product.manufacturer_for_attestation"
+OVERRIDE_MIN_SDK=37
 TMP_DIR="/data/adb/rkp_mfr_auto_tmp"
 MODPROP="$MODDIR/module.prop"
 
@@ -1168,6 +1178,8 @@ emit_diag_log() {
     echo "CUR_FINGERPRINT=$(getprop ro.build.fingerprint 2>/dev/null)"
     echo "SPOOF_VENDOR_MFR=$SPOOF_VENDOR_MFR"
     echo "STOCK_GLOBAL_MFR=$STOCK_GLOBAL_MFR"
+    echo "OVERRIDE_MFR=$(getprop "$OVERRIDE_PROP" 2>/dev/null)"
+    echo "OVERRIDE_ATTEST_MFR=$(getprop "$OVERRIDE_ATTEST_PROP" 2>/dev/null)"
     echo "DEBUG_LOG=$DEBUG_LOG"
     echo "RESETPROP=${RP:-none}"
     echo "LAST_LOG=$(head -n 1 "$LOG" 2>/dev/null)"
@@ -1212,6 +1224,22 @@ emit_diag_log() {
     echo "=== App list mode ($MODE_FILE): $([ "$(head -n 1 "$MODE_FILE" 2>/dev/null)" = white ] && echo whitelist || echo blacklist) ==="
     echo "=== Custom Whitelist ($EXCLUDE_FILE) ==="
     if [ -f "$EXCLUDE_FILE" ]; then cat "$EXCLUDE_FILE"; else echo "(none)"; fi
+    echo ""
+    # A hint for "the phone's own camera closes with the module on" on a brand needs_stock_global does not know
+    # yet: the vendor camera files that carry the prop's name. It only shows that the camera service CAN read the
+    # prop, not that it breaks on another value (many phones list files here and are fine), so nothing is decided
+    # from it; it is here so a report shows it at once. Only run for the exported log.
+    echo "=== Vendor camera files that mention ro.product.manufacturer (hint only) ==="
+    _n=0
+    for _d in /vendor/bin/hw /vendor/lib64/hw /odm/lib64/hw /vendor/lib64 /odm/lib64; do
+      [ -d "$_d" ] || continue
+      for _f in "$_d"/*[Cc]am* "$_d"/*chi.override* "$_d"/*[Ee]xynos[Cc]amera*; do
+        [ -f "$_f" ] || continue
+        _n=$((_n + 1)); [ "$_n" -gt 400 ] && break 2
+        grep -q -F "ro.product.manufacturer" "$_f" 2>/dev/null && echo "$_f"
+      done
+    done
+    echo "(checked $_n files)"
     echo ""
     echo "=== Debug Log ($DEBUG_LOG_FILE) ==="
     if [ -f "$DEBUG_LOG_FILE" ]; then cat "$DEBUG_LOG_FILE"; else echo "(empty)"; fi
@@ -1337,6 +1365,7 @@ if [ "$1" = "--issue-info" ]; then
   echo "CUR_MFR=$(getprop ro.product.manufacturer 2>/dev/null)"
   echo "CUR_VENDOR_MFR=$(getprop ro.product.vendor.manufacturer 2>/dev/null)"
   echo "CUR_ATTEST_MFR=$(getprop ro.product.manufacturer_for_attestation 2>/dev/null)"
+  echo "STOCK_GLOBAL_MFR=$STOCK_GLOBAL_MFR OVERRIDE_MFR=$(getprop "$OVERRIDE_PROP" 2>/dev/null) OVERRIDE_ATTEST_MFR=$(getprop "$OVERRIDE_ATTEST_PROP" 2>/dev/null)"
   echo "DEBUG_LOG=$DEBUG_LOG RESETPROP=${RP:-none}"
   echo "LAST_LOG=$(head -n 1 "$LOG" 2>/dev/null)"
   CF=$(scan_conflicts)
@@ -1816,6 +1845,8 @@ if [ "$1" = "--status" ]; then
   echo "CUR_FINGERPRINT=$(getprop ro.build.fingerprint 2>/dev/null)"
   echo "SPOOF_VENDOR_MFR=$SPOOF_VENDOR_MFR"
   echo "STOCK_GLOBAL_MFR=$STOCK_GLOBAL_MFR"
+  echo "OVERRIDE_MFR=$(getprop "$OVERRIDE_PROP" 2>/dev/null)"
+  echo "OVERRIDE_ATTEST_MFR=$(getprop "$OVERRIDE_ATTEST_PROP" 2>/dev/null)"
   echo "DEBUG_LOG=$DEBUG_LOG"
   DEV_OPTION=0; DEV_UNTIL=""
   if [ -f "$DEV_FLAG" ]; then
@@ -1967,6 +1998,25 @@ if [ -n "$RP" ]; then
   if [ "$CUR_A" != "$ATTEST_MFR" ]; then
     "$RP" -n ro.product.manufacturer_for_attestation "$ATTEST_MFR"
     PROP_CHANGED=1
+  fi
+  # Android 17+: the per-process overrides for Duck Detector (see OVERRIDE_PROP). One for ro.product.manufacturer
+  # on the phones that keep it stock, one for manufacturer_for_attestation wherever that prop is not the keybox's.
+  # An override prop is never removed again: without the Zygisk part switching the lookup on, no process ever
+  # reads it, and removing a prop leaves a hole in the prop area that detectors look for. Once it exists it is
+  # kept equal to the keybox manufacturer, so it can never hold a third value.
+  _sdk=$(getprop ro.build.version.sdk 2>/dev/null)
+  case "$_sdk" in ''|*[!0-9]*) _sdk=0 ;; esac
+  if [ "$_sdk" -ge "$OVERRIDE_MIN_SDK" ]; then
+    _want_m=0; [ "$STOCK_GLOBAL_MFR" = "1" ] && _want_m=1
+    _want_a=0; [ "$ATTEST_MFR" != "$MFR" ] && _want_a=1
+    for _o in "$OVERRIDE_PROP:$_want_m" "$OVERRIDE_ATTEST_PROP:$_want_a"; do
+      _op=${_o%:*}
+      _cur=$(getprop "$_op" 2>/dev/null)
+      if { [ "${_o##*:}" = "1" ] || [ -n "$_cur" ]; } && [ "$_cur" != "$MFR" ]; then
+        "$RP" -n "$_op" "$MFR"
+        dlog "override: $_op=$MFR (per-process, for detectors, SDK $_sdk)"
+      fi
+    done
   fi
   if [ "$SPOOF_VENDOR_MFR" = "1" ]; then
     CUR_V=$(getprop ro.product.vendor.manufacturer 2>/dev/null)

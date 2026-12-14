@@ -103,8 +103,73 @@ enum Action : uint8_t {
 struct CompanionReply {
     uint8_t action;
     uint8_t hook_vendor;
+    uint8_t prop_override;  // 1 = also switch on libc's property overrides in this process (see kOverrideProp)
+    uint8_t debug;          // 1 = the debug log is on: report what the override did
     char target_mfr[PROP_VALUE_MAX];
 };
+
+// Phones that keep ro.product.manufacturer stock (stock-global mode: Samsung, Meizu 20, their camera service reads
+// it) and Duck Detector. Duck does not stop at Build.MANUFACTURER: it also reads ro.product.manufacturer through libc
+// and straight from the /dev/__properties__ files, and reports DANGER when the three differ or when the value is not
+// the keybox's (issue #21). A Java-only spoof can never pass that, and the prop itself must stay stock for the camera.
+//
+// Android 17 has what is needed built in ("appcompat overrides", bionic system_properties.cpp): once
+// __system_properties_zygote_reload() ran in a process, every property lookup there tries
+// "ro.appcompat_override.<name>" first and falls back to <name>. Android turns this on only for chosen apps on
+// userdebug builds; here it is turned on by hand, in the detector's process only. post-fs-data.sh writes
+// kOverrideProp with the keybox's manufacturer on these phones. So in that one process libc says the keybox's
+// manufacturer, Duck's own file reader (which follows the same rule when BIONIC_APPCOMPAT_OVERRIDE is set) agrees,
+// and every other process, the camera service first, still gets the phone's own value. Duck then skips its
+// Build-vs-property comparison ("overrides active") instead of failing it.
+// Android 15/16 do this with a second property folder and a bind mount; not done here, the Java spoof stays as is.
+//
+// The same goes for ro.product.manufacturer_for_attestation on every phone, stock-global or not: with Oh My Keymint
+// that prop follows OMK's own identity, not the keybox, while the detector is given the keybox's manufacturer as
+// Build.MANUFACTURER_FOR_ATTESTATION. Duck compares that field with the prop too, so it gets its own override prop.
+constexpr const char *kOverrideProp = "ro.appcompat_override.ro.product.manufacturer";
+constexpr const char *kOverrideAttestProp = "ro.appcompat_override.ro.product.manufacturer_for_attestation";
+constexpr int kOverrideMinSdk = 37;  // Android 17
+
+// What libc answers for prop once the override lookup is on: the override prop when there is one, else the prop.
+static bool reads_as(const char *prop, const char *override_prop, const char *want, bool *overridden) {
+    char cur[PROP_VALUE_MAX] = {0};
+    if (__system_property_get(override_prop, cur) > 0) {
+        *overridden = true;
+        return strcmp(cur, want) == 0;
+    }
+    cur[0] = '\0';
+    __system_property_get(prop, cur);
+    return strcmp(cur, want) == 0;
+}
+
+// True when switching the override lookup on makes both props read as the keybox's manufacturer, through at least
+// one override prop. A stale override prop (keybox changed, script not run yet) makes this false: better no
+// override than a third value.
+static bool override_prop_ready(const char *target_mfr) {
+    if (!target_mfr || target_mfr[0] == '\0') return false;
+    char sdk[PROP_VALUE_MAX] = {0};
+    if (__system_property_get("ro.build.version.sdk", sdk) <= 0 || atoi(sdk) < kOverrideMinSdk) return false;
+    bool overridden = false;
+    return reads_as("ro.product.manufacturer", kOverrideProp, target_mfr, &overridden) &&
+           reads_as("ro.product.manufacturer_for_attestation", kOverrideAttestProp, target_mfr, &overridden) &&
+           overridden;
+}
+
+// Runs in the app's own process before it is specialized: main thread, nothing of the app loaded yet. Returns 1 when
+// libc now answers both manufacturer props with want, 0 when it does not, -1 when libc has no such function.
+static int enable_prop_override(const char *want) {
+    // the function aborts off the main thread (bionic: CHECK(getpid() == gettid()))
+    if (getpid() != gettid()) return -1;
+    using reload_fn = int (*)();
+    auto reload = reinterpret_cast<reload_fn>(dlsym(RTLD_DEFAULT, "__system_properties_zygote_reload"));
+    if (!reload) return -1;
+    reload();
+    char mfr[PROP_VALUE_MAX] = {0};
+    char attest[PROP_VALUE_MAX] = {0};
+    __system_property_get("ro.product.manufacturer", mfr);
+    __system_property_get("ro.product.manufacturer_for_attestation", attest);
+    return strcmp(mfr, want) == 0 && strcmp(attest, want) == 0 ? 1 : 0;
+}
 
 static char g_target_mfr[PROP_VALUE_MAX] = {0};
 static bool g_hook_vendor = false;
@@ -346,14 +411,32 @@ static void append_debug_log(const char *proc_name, const CompanionReply &reply,
     if (reply.action == ACTION_FULL_CAMERA) act_str = "FULL_CAM_RESTORE";
     else if (reply.action == ACTION_STEALTH_SPOOF) act_str = "DETECTOR_SPOOF+DLCLOSE";
     else if (reply.action == ACTION_STEALTH_JAVA) act_str = stock_global ? "STEALTH_SPOOF+DLCLOSE" : "STEALTH_RESTORE+DLCLOSE";
-    fprintf(lf, "[%s] [zygisk] %s -> %s mfr=%s (stock_global=%d cam=%d wl=%d)\n",
+    fprintf(lf, "[%s] [zygisk] %s -> %s mfr=%s (stock_global=%d cam=%d wl=%d prop_override=%d)\n",
             ts, proc_name, act_str,
             reply.target_mfr[0] ? reply.target_mfr : "-",
-            stock_global ? 1 : 0, is_cam ? 1 : 0, is_wl ? 1 : 0);
+            stock_global ? 1 : 0, is_cam ? 1 : 0, is_wl ? 1 : 0, reply.prop_override ? 1 : 0);
     fclose(lf);
     chmod(kDebugLogPath, 0644);
     pthread_mutex_unlock(&g_log_mu);
 }
+
+static void append_debug_text(const char *text) {
+    pthread_mutex_lock(&g_log_mu);
+    if (FILE *lf = fopen(kDebugLogPath, "ae")) {
+        time_t now = time(nullptr);
+        struct tm tm_buf{};
+        localtime_r(&now, &tm_buf);
+        char ts[32] = {0};
+        strftime(ts, sizeof(ts), "%Y-%m-%d %H:%M:%S", &tm_buf);
+        fprintf(lf, "[%s] [zygisk] %s\n", ts, text);
+        fclose(lf);
+    }
+    pthread_mutex_unlock(&g_log_mu);
+}
+
+// A message that starts with this byte is not a process name: it is a line for the debug log, sent by the app
+// process after it tried the property override (the process itself cannot write the log).
+constexpr char kReportMark = '\x01';
 
 static void companion_handler(int fd) {
     CompanionReply reply{};
@@ -368,6 +451,16 @@ static void companion_handler(int fd) {
         return;
     }
     proc_name[name_len] = '\0';
+
+    if (proc_name[0] == kReportMark) {
+        // printable text only, whatever was sent
+        for (char *c = proc_name + 1; *c; ++c) {
+            if (static_cast<unsigned char>(*c) < 0x20 || static_cast<unsigned char>(*c) > 0x7e) *c = '?';
+        }
+        append_debug_text(proc_name + 1);
+        write_exact(fd, &reply, sizeof(reply));
+        return;
+    }
 
     bool spoof_vendor = false;
     bool debug_log = false;
@@ -411,6 +504,8 @@ static void companion_handler(int fd) {
                     reply.target_mfr[0] = '\0';
                 } else {
                     reply.action = is_detector ? ACTION_STEALTH_SPOOF : ACTION_STEALTH_JAVA;
+                    // detectors only: they are the ones that read the prop below Java (see kOverrideProp)
+                    if (is_detector && override_prop_ready(reply.target_mfr)) reply.prop_override = 1;
                 }
             }
         }
@@ -440,12 +535,15 @@ static void companion_handler(int fd) {
                     reply.target_mfr[0] = '\0';
                 } else {
                     reply.action = ACTION_STEALTH_SPOOF;
+                    // the attestation prop is not the keybox's here (OMK keeps its own): see kOverrideAttestProp
+                    if (override_prop_ready(reply.target_mfr)) reply.prop_override = 1;
                 }
             }
         }
     }
 
     if (debug_log) {
+        reply.debug = 1;
         append_debug_log(proc_name, reply, stock_global, is_cam, is_wl);
     }
 
@@ -562,6 +660,11 @@ public:
         g_hook_vendor = (reply.hook_vendor != 0);
         action_ = reply.action;
 
+        if (reply.prop_override) {
+            int res = enable_prop_override(g_target_mfr);
+            if (reply.debug) report_override(proc_name, res);
+        }
+
         if (action_ == ACTION_STEALTH_JAVA || action_ == ACTION_STEALTH_SPOOF) {
             // Unload immediately after postAppSpecialize sets Java Build fields
             // so neither this .so nor libzygisk.so stays in /proc/self/maps.
@@ -605,6 +708,22 @@ public:
     }
 
 private:
+    // one line for the debug log, through a second companion call (see kReportMark)
+    void report_override(const char *proc_name, int res) {
+        char msg[200] = {0};
+        int n = snprintf(msg, sizeof(msg), "%c%s: property override %s", kReportMark, proc_name,
+                         res == 1 ? "on, libc says the keybox manufacturer"
+                         : res == 0 ? "on, but libc does not say the keybox manufacturer (override prop not readable?)"
+                         : "not available in this libc");
+        if (n <= 0) return;
+        int fd = api_->connectCompanion();
+        if (fd < 0) return;
+        uint32_t len = static_cast<uint32_t>(strlen(msg));
+        CompanionReply ack{};
+        if (write_exact(fd, &len, sizeof(len)) && write_exact(fd, msg, len)) read_exact(fd, &ack, sizeof(ack));
+        close(fd);
+    }
+
     zygisk::Api *api_ = nullptr;
     JNIEnv *env_ = nullptr;
     uint8_t action_ = ACTION_NONE;
