@@ -138,6 +138,32 @@ phone samsung "SM-A546E" a54x
 run
 chk "Samsung A54 (any model): left stock too" '[ "$(prop ro.product.manufacturer)" = samsung ]'
 
+# --- Android 17+: the per-process override prop for Duck Detector, only on the phones that stay stock (#21)
+OV=ro.appcompat_override.ro.product.manufacturer
+phone samsung "SM-S938B" pa3q
+echo 37 > "$T/props/ro.build.version.sdk"
+run
+chk "Samsung, Android 17: the override prop gets the keybox manufacturer" '[ "$(prop $OV)" = Google ]'
+chk "Samsung, Android 17: ro.product.manufacturer itself stays stock" '[ "$(prop ro.product.manufacturer)" = samsung ] && ! wrote ro.product.manufacturer'
+chk "Samsung, Android 17: status shows it" 'run --status | grep -qx "OVERRIDE_MFR=Google"'
+: > "$CALLS"
+run --hot-apply >/dev/null
+chk "Samsung, Android 17: not written again when it is already right" "! wrote $OV"
+echo Other > "$T/props/$OV"
+run --hot-apply >/dev/null
+chk "Samsung, Android 17: a keybox switch updates it" '[ "$(prop $OV)" = Google ]'
+phone samsung "SM-S928B" e3q
+echo 36 > "$T/props/ro.build.version.sdk"
+run
+chk "Samsung, Android 16: no override prop (that Android has no such lookup)" "! wrote $OV"
+phone samsung "SM-S928B" e3q
+run
+chk "Samsung, unknown Android version: no override prop" "! wrote $OV"
+phone Xiaomi "2407FPN8EG" degas
+echo 37 > "$T/props/ro.build.version.sdk"
+run
+chk "other phone, Android 17: no override prop (the real prop is set there)" "! wrote $OV"
+
 phone Xiaomi "MEIZU 20" meizu20
 run
 chk "the model name on another maker's phone: set" '[ "$(prop ro.product.manufacturer)" = Google ]'
