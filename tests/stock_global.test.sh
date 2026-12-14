@@ -164,6 +164,35 @@ echo 37 > "$T/props/ro.build.version.sdk"
 run
 chk "other phone, Android 17: no override prop (the real prop is set there)" "! wrote $OV"
 
+# --- Android 17+: the attestation prop gets its own override wherever it is not the keybox's (Oh My Keymint keeps
+# its own identity there), on any phone
+OVA=ro.appcompat_override.ro.product.manufacturer_for_attestation
+phone Xiaomi "2407FPN8EG" degas
+echo 37 > "$T/props/ro.build.version.sdk"
+printf "[device]\nmanufacturer = 'Xiaomi'\n" > "$T/data/misc/keystore/omk/config.toml"
+run
+chk "OMK identity, Android 17: the attestation prop follows OMK" '[ "$(prop ro.product.manufacturer_for_attestation)" = Xiaomi ]'
+chk "OMK identity, Android 17: its override prop gets the keybox manufacturer" '[ "$(prop $OVA)" = Google ]'
+chk "OMK identity, Android 17: no override for ro.product.manufacturer (it is set for real)" "! wrote $OV"
+chk "OMK identity, Android 17: status shows it" 'run --status | grep -qx "OVERRIDE_ATTEST_MFR=Google"'
+phone Xiaomi "2407FPN8EG" degas
+echo 37 > "$T/props/ro.build.version.sdk"
+run
+chk "no OMK identity, Android 17: no attestation override (the prop is the keybox's)" "! wrote $OVA"
+echo Stale > "$T/props/$OVA"
+run --hot-apply >/dev/null
+chk "an override prop that exists is kept equal to the keybox manufacturer" '[ "$(prop $OVA)" = Google ]'
+phone Xiaomi "2407FPN8EG" degas
+echo 36 > "$T/props/ro.build.version.sdk"
+printf "[device]\nmanufacturer = 'Xiaomi'\n" > "$T/data/misc/keystore/omk/config.toml"
+run
+chk "OMK identity, Android 16: no attestation override" "! wrote $OVA"
+phone samsung "SM-S938B" pa3q
+echo 37 > "$T/props/ro.build.version.sdk"
+printf "[device]\nmanufacturer = 'samsung'\n" > "$T/data/misc/keystore/omk/config.toml"
+run
+chk "Samsung + OMK identity, Android 17: both override props" '[ "$(prop $OV)" = Google ] && [ "$(prop $OVA)" = Google ]'
+
 phone Xiaomi "MEIZU 20" meizu20
 run
 chk "the model name on another maker's phone: set" '[ "$(prop ro.product.manufacturer)" = Google ]'

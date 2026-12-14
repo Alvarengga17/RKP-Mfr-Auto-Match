@@ -122,19 +122,41 @@ struct CompanionReply {
 // and every other process, the camera service first, still gets the phone's own value. Duck then skips its
 // Build-vs-property comparison ("overrides active") instead of failing it.
 // Android 15/16 do this with a second property folder and a bind mount; not done here, the Java spoof stays as is.
+//
+// The same goes for ro.product.manufacturer_for_attestation on every phone, stock-global or not: with Oh My Keymint
+// that prop follows OMK's own identity, not the keybox, while the detector is given the keybox's manufacturer as
+// Build.MANUFACTURER_FOR_ATTESTATION. Duck compares that field with the prop too, so it gets its own override prop.
 constexpr const char *kOverrideProp = "ro.appcompat_override.ro.product.manufacturer";
+constexpr const char *kOverrideAttestProp = "ro.appcompat_override.ro.product.manufacturer_for_attestation";
 constexpr int kOverrideMinSdk = 37;  // Android 17
 
+// What libc answers for prop once the override lookup is on: the override prop when there is one, else the prop.
+static bool reads_as(const char *prop, const char *override_prop, const char *want, bool *overridden) {
+    char cur[PROP_VALUE_MAX] = {0};
+    if (__system_property_get(override_prop, cur) > 0) {
+        *overridden = true;
+        return strcmp(cur, want) == 0;
+    }
+    cur[0] = '\0';
+    __system_property_get(prop, cur);
+    return strcmp(cur, want) == 0;
+}
+
+// True when switching the override lookup on makes both props read as the keybox's manufacturer, through at least
+// one override prop. A stale override prop (keybox changed, script not run yet) makes this false: better no
+// override than a third value.
 static bool override_prop_ready(const char *target_mfr) {
     if (!target_mfr || target_mfr[0] == '\0') return false;
     char sdk[PROP_VALUE_MAX] = {0};
     if (__system_property_get("ro.build.version.sdk", sdk) <= 0 || atoi(sdk) < kOverrideMinSdk) return false;
-    char cur[PROP_VALUE_MAX] = {0};
-    return __system_property_get(kOverrideProp, cur) > 0 && strcmp(cur, target_mfr) == 0;
+    bool overridden = false;
+    return reads_as("ro.product.manufacturer", kOverrideProp, target_mfr, &overridden) &&
+           reads_as("ro.product.manufacturer_for_attestation", kOverrideAttestProp, target_mfr, &overridden) &&
+           overridden;
 }
 
 // Runs in the app's own process before it is specialized: main thread, nothing of the app loaded yet. Returns 1 when
-// libc now answers ro.product.manufacturer with want, 0 when it does not, -1 when libc has no such function.
+// libc now answers both manufacturer props with want, 0 when it does not, -1 when libc has no such function.
 static int enable_prop_override(const char *want) {
     // the function aborts off the main thread (bionic: CHECK(getpid() == gettid()))
     if (getpid() != gettid()) return -1;
@@ -142,9 +164,11 @@ static int enable_prop_override(const char *want) {
     auto reload = reinterpret_cast<reload_fn>(dlsym(RTLD_DEFAULT, "__system_properties_zygote_reload"));
     if (!reload) return -1;
     reload();
-    char now[PROP_VALUE_MAX] = {0};
-    __system_property_get("ro.product.manufacturer", now);
-    return strcmp(now, want) == 0 ? 1 : 0;
+    char mfr[PROP_VALUE_MAX] = {0};
+    char attest[PROP_VALUE_MAX] = {0};
+    __system_property_get("ro.product.manufacturer", mfr);
+    __system_property_get("ro.product.manufacturer_for_attestation", attest);
+    return strcmp(mfr, want) == 0 && strcmp(attest, want) == 0 ? 1 : 0;
 }
 
 static char g_target_mfr[PROP_VALUE_MAX] = {0};
@@ -511,6 +535,8 @@ static void companion_handler(int fd) {
                     reply.target_mfr[0] = '\0';
                 } else {
                     reply.action = ACTION_STEALTH_SPOOF;
+                    // the attestation prop is not the keybox's here (OMK keeps its own): see kOverrideAttestProp
+                    if (override_prop_ready(reply.target_mfr)) reply.prop_override = 1;
                 }
             }
         }
@@ -687,7 +713,7 @@ private:
         char msg[200] = {0};
         int n = snprintf(msg, sizeof(msg), "%c%s: property override %s", kReportMark, proc_name,
                          res == 1 ? "on, libc says the keybox manufacturer"
-                         : res == 0 ? "on, but libc still says the stock manufacturer (override prop not readable?)"
+                         : res == 0 ? "on, but libc does not say the keybox manufacturer (override prop not readable?)"
                          : "not available in this libc");
         if (n <= 0) return;
         int fd = api_->connectCompanion();
