@@ -1,0 +1,7 @@
+# One object: the Duck-only RKP vb_state patch.
+obj-m += rkpvb.o
+
+# Keep the symbol table small and the build warning-clean. CONFIG_KSU is passed
+# on the make line by CI (CONFIG_KSU=m) only so the DDK container's defconfig is
+# happy; this module does not use KernelSU symbols.
+ccflags-y += -Wall

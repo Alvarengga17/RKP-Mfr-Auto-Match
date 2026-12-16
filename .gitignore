@@ -3,3 +3,20 @@ zygisk/obj/
 module/zygisk/
 *.zip
 module/bin/
+
+# LKM build outputs (produced by CI, not committed)
+lkm/helper/libs/
+lkm/helper/obj/
+lkm/kernel/*.ko
+lkm/kernel/*.o
+lkm/kernel/*.mod
+lkm/kernel/*.mod.c
+lkm/kernel/*.mod.o
+lkm/kernel/.*.cmd
+lkm/kernel/modules.order
+lkm/kernel/Module.symvers
+lkm/kernel/.tmp_versions/
+# CI stages these into the flashable zip; keep them out of git (only .gitkeep is tracked)
+module/lkm/ko/*.ko
+module/lkm/lkmloader
+module/lkm/helper/

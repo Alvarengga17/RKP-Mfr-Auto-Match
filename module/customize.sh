@@ -140,6 +140,16 @@ elif [ "$CAN_HOT_INSTALL" = "1" ]; then
   [ -f "$MODPATH/backup.sh" ] && cp -f "$MODPATH/backup.sh" "$LIVE_DIR/backup.sh" && chmod 0755 "$LIVE_DIR/backup.sh"
   [ -f "$MODPATH/crosswebui.sh" ] && cp -f "$MODPATH/crosswebui.sh" "$LIVE_DIR/crosswebui.sh"
   [ -f "$MODPATH/zygisk/src.sha256" ] && cp -f "$MODPATH/zygisk/src.sha256" "$LIVE_DIR/zygisk/src.sha256"
+  # The Duck-only RKP vb_state LKM: loader script + the ko/loader/helper assets.
+  # Safe to hot-swap - they are only read when the user (re)loads the module.
+  [ -f "$MODPATH/rkpvb_lkm.sh" ] && cp -f "$MODPATH/rkpvb_lkm.sh" "$LIVE_DIR/rkpvb_lkm.sh" && chmod 0755 "$LIVE_DIR/rkpvb_lkm.sh"
+  if [ -d "$MODPATH/lkm" ]; then
+    rm -rf "$LIVE_DIR/lkm.new" 2>/dev/null
+    if cp -af "$MODPATH/lkm" "$LIVE_DIR/lkm.new" 2>/dev/null; then
+      rm -rf "$LIVE_DIR/lkm" 2>/dev/null
+      mv "$LIVE_DIR/lkm.new" "$LIVE_DIR/lkm" 2>/dev/null
+    fi
+  fi
   chmod 0755 "$LIVE_DIR/post-fs-data.sh" "$LIVE_DIR/service.sh"
   # Our own HTTPS downloader (scripts use it for every GitHub download; stock Android has no curl or wget).
   if [ -f "$MODPATH/bin/dl.jar" ]; then mkdir -p "$LIVE_DIR/bin" && cp -f "$MODPATH/bin/dl.jar" "$LIVE_DIR/bin/dl.jar" && chmod 0644 "$LIVE_DIR/bin/dl.jar"; fi
