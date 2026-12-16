@@ -35,6 +35,12 @@ OVERRIDE_PROP="ro.appcompat_override.ro.product.manufacturer"
 # manufacturer (with Oh My Keymint it follows OMK's own identity, see ATTEST_MFR).
 OVERRIDE_ATTEST_PROP="ro.appcompat_override.ro.product.manufacturer_for_attestation"
 OVERRIDE_MIN_SDK=37
+# Camera safety net (camera_crash_check): GLOBAL_STAMP is touched each time ro.product.manufacturer is changed for the
+# whole phone, and a camera service crash dump newer than it marks the phone in CAM_CRASH_FILE. A marked phone keeps
+# its own value from then on, as the phones in STOCK_RULES do. Delete CAM_CRASH_FILE to try the change again.
+CAM_CRASH_FILE="/data/adb/rkp_mfr_auto.cam_crash"
+GLOBAL_STAMP="/data/adb/rkp_mfr_auto.global_since"
+TOMBSTONE_DIR="/data/tombstones"
 TMP_DIR="/data/adb/rkp_mfr_auto_tmp"
 MODPROP="$MODDIR/module.prop"
 
@@ -182,23 +188,88 @@ detect_zygisk_backend() {
 ZYGISK_BACKEND=$(detect_zygisk_backend)
 
 # Phones that need ro.product.manufacturer left as the phone maker set it. A vendor part there reads the
-# prop and breaks on another value: the camera service of a Meizu 20 (issue #14) or of any Samsung (issue
-# #21) aborts, so the phone's own camera closes at once. Such a part is a native vendor process, not an
-# app, and Zygisk never enters it, so no app list can help. Like the Pixel Camera fix this is decided here,
-# from the phone itself, with no switch for the user. To add one: a whole brand goes in the first "case"
-# (as Samsung), a single model in the second. Vendor props are read first: this module never writes them.
+# prop and breaks on another value: the camera service aborts and the phone's own camera closes. Such a part
+# is a native vendor process, not an app, and Zygisk never enters it, so no app list can help. Like the Pixel
+# Camera fix this is decided here, from the phone itself, with no switch for the user.
+#
+# STOCK_RULES, one phone family per line: brand | model patterns | first Android SDK it applies to.
+#   brand            ro.product.vendor.manufacturer (else ro.product.brand), lower case. Vendor props are read
+#                    because this module never writes them.
+#   model patterns   comma separated shell patterns, lower case, matched against the model, device and name
+#                    props; * = every model of the brand.
+#   first SDK        the rule applies from this Android version up (0 = every version). Keep it at the oldest
+#                    version a crash was actually reported on: below it the prop is changed for the whole phone,
+#                    which is what makes a detector fully green, and the camera safety net (camera_crash_check)
+#                    still catches a phone that does break.
+# Samsung: reported on One UI 9 / Android 17 only (S928B, S938B, issue #21). Older Samsungs had the prop changed
+#   for the whole phone up to v0.4.5 with no such report. Android 17 is also where Duck Detector can be given the
+#   keybox's value per process (OVERRIDE_PROP), so on Samsung both sides are covered.
+# Meizu 20 family: Android 16 (issue #14), so every version. The Meizu 21 and 22 are fine.
+STOCK_RULES="samsung|*|37
+meizu|meizu 20*,meizu20*,meizu_20*|0"
+STOCK_REASON=""
+
+# model_matches PATTERNS: true when one of the model props matches one of the comma separated patterns
+model_matches() {
+  [ "$1" = "*" ] && return 0
+  for _p in ro.product.vendor.model ro.product.model ro.product.system.model ro.product.vendor.device ro.product.device ro.product.name; do
+    _m=$(getprop "$_p" 2>/dev/null | tr 'A-Z' 'a-z')
+    [ -n "$_m" ] || continue
+    _rest="$1,"
+    while [ -n "$_rest" ]; do
+      _pat=${_rest%%,*}; _rest=${_rest#*,}
+      [ -n "$_pat" ] || continue
+      # unquoted on purpose: the pattern is a shell pattern
+      case "$_m" in $_pat) return 0 ;; esac
+    done
+  done
+  return 1
+}
+
+# needs_stock_global: true when a line of STOCK_RULES names this phone and its Android version; sets STOCK_REASON.
+# An Android version that cannot be read counts as new enough: keeping the phone's own value is the safe side.
 needs_stock_global() {
   _v=$(getprop ro.product.vendor.manufacturer 2>/dev/null)
   [ -n "$_v" ] || _v=$(getprop ro.product.brand 2>/dev/null)
-  case "$(printf '%s' "$_v" | tr 'A-Z' 'a-z')" in
-    samsung) return 0 ;;   # every Samsung: the stock camera (com.sec.android.app.camera) breaks off-brand (#21)
-    meizu) ;;              # Meizu: only the 20 family, model-gated below (the 22 is fine)
-    *) return 1 ;;
-  esac
-  for _p in ro.product.vendor.model ro.product.model ro.product.system.model ro.product.vendor.device ro.product.device ro.product.name; do
-    case "$(getprop "$_p" 2>/dev/null | tr 'A-Z' 'a-z')" in
-      "meizu 20"*|meizu20*|meizu_20*) return 0 ;;   # Meizu 20, 20 Pro, 20 Infinity
-    esac
+  _v=$(printf '%s' "$_v" | tr 'A-Z' 'a-z')
+  _sdk=$(getprop ro.build.version.sdk 2>/dev/null)
+  case "$_sdk" in ''|*[!0-9]*) _sdk="" ;; esac
+  while IFS='|' read -r _rb _rm _rs; do
+    [ -n "$_rb" ] && [ "$_rb" = "$_v" ] || continue
+    model_matches "$_rm" || continue
+    [ -n "$_sdk" ] && [ "$_sdk" -lt "${_rs:-0}" ] && continue
+    STOCK_REASON="known phone ($_rb${_sdk:+, SDK $_sdk})"
+    return 0
+  done <<EOF
+$STOCK_RULES
+EOF
+  return 1
+}
+
+# The camera safety net, for every phone the rules above do not name (any brand, or a Samsung below SDK 37): when a
+# camera service crashed after this module changed ro.product.manufacturer for the whole phone, the phone keeps its
+# own value from then on. A crash dump (tombstone) names the process on one line:
+#   pid: 1234, tid: 1240, name: provider-servic  >>> /vendor/bin/hw/vendor.samsung.hardware.camera.provider-service_64 <<<
+# Camera services are vendor programs named after camera + provider (AOSP, Qualcomm, Samsung, Meizu) or MediaTek's
+# camerahalserver. Only dumps newer than GLOBAL_STAMP count, so an old crash from before the change never does. A
+# false hit only keeps the prop stock (the camera is safe; a detector may show the manufacturer mismatch). It cannot
+# catch a camera that fails without crashing its service: there, `touch /data/adb/rkp_mfr_auto.per_app` does it.
+# service.sh watches the dump folder while the prop is changed, so the switch happens within seconds, not at the next
+# boot. CAM_CRASH_NEW=1 when this run found it (logged once dlog exists).
+CAM_CRASH_NEW=0
+camera_crash_check() {
+  [ -f "$CAM_CRASH_FILE" ] && return 0
+  [ -f "$GLOBAL_STAMP" ] && [ -d "$TOMBSTONE_DIR" ] || return 1
+  for _t in "$TOMBSTONE_DIR"/tombstone_*; do
+    case "$_t" in *.pb) continue ;; esac
+    [ -f "$_t" ] && [ "$_t" -nt "$GLOBAL_STAMP" ] || continue
+    _who=$(grep -m 1 -oiE '>>> [^<]*(camera[^<]*provider|camerahalserver)[^<]* <<<' "$_t" 2>/dev/null)
+    [ -n "$_who" ] || continue
+    _who=${_who#>>> }; _who=${_who% <<<}
+    printf '%s %s %s\n' "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)" "${_t##*/}" "$_who" > "$CAM_CRASH_FILE"
+    chmod 0644 "$CAM_CRASH_FILE" 2>/dev/null
+    CAM_CRASH_NEW=1
+    return 0
   done
   return 1
 }
@@ -229,7 +300,19 @@ fi
 #   touch /data/adb/rkp_mfr_auto.per_app   (delete the file to return to the global default)
 STOCK_GLOBAL_MFR=0
 needs_stock_global && STOCK_GLOBAL_MFR=1
-[ -f "$PER_APP_FILE" ] && STOCK_GLOBAL_MFR=1
+# The crash dumps are only looked through by the runs that may act on them; the read-only modes go by the mark.
+case "$1" in
+  ""|--hot-apply|--cam-check) _cam=0; camera_crash_check && _cam=1 ;;
+  *) _cam=0; [ -f "$CAM_CRASH_FILE" ] && _cam=1 ;;
+esac
+if [ "$_cam" = "1" ] && [ "$STOCK_GLOBAL_MFR" = "0" ]; then
+  STOCK_GLOBAL_MFR=1
+  STOCK_REASON="camera crash seen ($(head -n 1 "$CAM_CRASH_FILE" 2>/dev/null | cut -d' ' -f4- | cut -c1-120))"
+fi
+if [ -f "$PER_APP_FILE" ] && [ "$STOCK_GLOBAL_MFR" = "0" ]; then
+  STOCK_GLOBAL_MFR=1
+  STOCK_REASON="per_app file"
+fi
 # The vendor prop toggle is hidden from the WebUI and forced off. Only rewrite
 # the config during a boot/apply run: read-only modes (--keybox, --status,
 # --list-apps, --export-log...) must not consume the old value before
@@ -258,6 +341,14 @@ dlog() {
   printf '[%s] [sh] %s\n' "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo boot)" "$*" >> "$DEBUG_LOG_FILE" 2>/dev/null
   chmod 0644 "$DEBUG_LOG_FILE" 2>/dev/null
 }
+
+[ "$CAM_CRASH_NEW" = "1" ] && dlog "camera safety net: $(head -n 1 "$CAM_CRASH_FILE" 2>/dev/null | cut -d' ' -f4-) crashed while ro.product.manufacturer was changed ($(head -n 1 "$CAM_CRASH_FILE" 2>/dev/null | cut -d' ' -f3)); keeping it stock from now on"
+
+# --cam-check: run by service.sh when a crash dump appears. CAM_CRASH=1 when this phone is (now) marked.
+if [ "$1" = "--cam-check" ]; then
+  if [ -f "$CAM_CRASH_FILE" ]; then echo "CAM_CRASH=1"; else echo "CAM_CRASH=0"; fi
+  exit 0
+fi
 
 # Read-only check: other enabled modules that set or mention the same props.
 # Prints "module|file:line|sets|mentions|text"; nothing is changed.
@@ -1178,6 +1269,8 @@ emit_diag_log() {
     echo "CUR_FINGERPRINT=$(getprop ro.build.fingerprint 2>/dev/null)"
     echo "SPOOF_VENDOR_MFR=$SPOOF_VENDOR_MFR"
     echo "STOCK_GLOBAL_MFR=$STOCK_GLOBAL_MFR"
+    echo "STOCK_REASON=$STOCK_REASON"
+    echo "CAM_CRASH=$(head -n 1 "$CAM_CRASH_FILE" 2>/dev/null)"
     echo "OVERRIDE_MFR=$(getprop "$OVERRIDE_PROP" 2>/dev/null)"
     echo "OVERRIDE_ATTEST_MFR=$(getprop "$OVERRIDE_ATTEST_PROP" 2>/dev/null)"
     echo "DEBUG_LOG=$DEBUG_LOG"
@@ -1365,7 +1458,9 @@ if [ "$1" = "--issue-info" ]; then
   echo "CUR_MFR=$(getprop ro.product.manufacturer 2>/dev/null)"
   echo "CUR_VENDOR_MFR=$(getprop ro.product.vendor.manufacturer 2>/dev/null)"
   echo "CUR_ATTEST_MFR=$(getprop ro.product.manufacturer_for_attestation 2>/dev/null)"
-  echo "STOCK_GLOBAL_MFR=$STOCK_GLOBAL_MFR OVERRIDE_MFR=$(getprop "$OVERRIDE_PROP" 2>/dev/null) OVERRIDE_ATTEST_MFR=$(getprop "$OVERRIDE_ATTEST_PROP" 2>/dev/null)"
+  echo "STOCK_GLOBAL_MFR=$STOCK_GLOBAL_MFR STOCK_REASON=$STOCK_REASON"
+  echo "CAM_CRASH=$(head -n 1 "$CAM_CRASH_FILE" 2>/dev/null)"
+  echo "OVERRIDE_MFR=$(getprop "$OVERRIDE_PROP" 2>/dev/null) OVERRIDE_ATTEST_MFR=$(getprop "$OVERRIDE_ATTEST_PROP" 2>/dev/null)"
   echo "DEBUG_LOG=$DEBUG_LOG RESETPROP=${RP:-none}"
   echo "LAST_LOG=$(head -n 1 "$LOG" 2>/dev/null)"
   CF=$(scan_conflicts)
@@ -1845,6 +1940,8 @@ if [ "$1" = "--status" ]; then
   echo "CUR_FINGERPRINT=$(getprop ro.build.fingerprint 2>/dev/null)"
   echo "SPOOF_VENDOR_MFR=$SPOOF_VENDOR_MFR"
   echo "STOCK_GLOBAL_MFR=$STOCK_GLOBAL_MFR"
+  echo "STOCK_REASON=$STOCK_REASON"
+  echo "CAM_CRASH=$(head -n 1 "$CAM_CRASH_FILE" 2>/dev/null)"
   echo "OVERRIDE_MFR=$(getprop "$OVERRIDE_PROP" 2>/dev/null)"
   echo "OVERRIDE_ATTEST_MFR=$(getprop "$OVERRIDE_ATTEST_PROP" 2>/dev/null)"
   echo "DEBUG_LOG=$DEBUG_LOG"
@@ -1984,6 +2081,11 @@ if [ -n "$RP" ]; then
     if [ "$CUR_M" != "$MFR" ]; then
       "$RP" -n ro.product.manufacturer "$MFR"
       PROP_CHANGED=1
+      # the camera safety net only counts crashes from here on (see camera_crash_check)
+      if [ -n "$REAL_MFR" ] && [ "$REAL_MFR" != "$MFR" ]; then
+        touch "$GLOBAL_STAMP" 2>/dev/null
+        chmod 0644 "$GLOBAL_STAMP" 2>/dev/null
+      fi
     fi
   elif [ "$CUR_M" = "$MFR" ] && [ -n "$REAL_MFR" ] && [ "$REAL_MFR" != "$MFR" ]; then
     # Updated without a reboot from a version that did not know this phone yet: that version wrote the
@@ -1992,7 +2094,12 @@ if [ -n "$RP" ]; then
     "$RP" -n ro.product.manufacturer "$REAL_MFR"
     PROP_CHANGED=1
     touch "$REBOOT_FLAG" 2>/dev/null
-    dlog "stock global: put ro.product.manufacturer back to $REAL_MFR, reboot asked"
+    dlog "stock global (${STOCK_REASON:-?}): put ro.product.manufacturer back to $REAL_MFR, reboot asked"
+  fi
+  # No whole-phone change now (stock mode, or the keybox is the phone's own maker): from here on a camera crash is
+  # not this module's doing, so the safety net stops counting crashes.
+  if [ "$STOCK_GLOBAL_MFR" = "1" ] || [ -z "$REAL_MFR" ] || [ "$REAL_MFR" = "$MFR" ]; then
+    rm -f "$GLOBAL_STAMP" 2>/dev/null
   fi
   CUR_A=$(getprop ro.product.manufacturer_for_attestation 2>/dev/null)
   if [ "$CUR_A" != "$ATTEST_MFR" ]; then
@@ -2029,7 +2136,7 @@ fi
 
 update_module_desc
 
-dlog "apply mode=${1:-boot} zygisk=${ZYGISK_BACKEND:-missing} kb=$KB mfr=$MFR attest_mfr=$ATTEST_MFR real_mfr=${REAL_MFR:-none} rp=${RP:-none} vendor=$SPOOF_VENDOR_MFR stock_global=$STOCK_GLOBAL_MFR"
+dlog "apply mode=${1:-boot} zygisk=${ZYGISK_BACKEND:-missing} kb=$KB mfr=$MFR attest_mfr=$ATTEST_MFR real_mfr=${REAL_MFR:-none} rp=${RP:-none} vendor=$SPOOF_VENDOR_MFR stock_global=$STOCK_GLOBAL_MFR${STOCK_REASON:+ ($STOCK_REASON)}"
 
 if [ "$1" = "--hot-apply" ]; then
   detect_pixel_camera
@@ -2079,5 +2186,6 @@ if [ "$1" = "--hot-apply" ]; then
   fi
 else
   STOCK_LOG=""; [ "$STOCK_GLOBAL_MFR" = "1" ] && STOCK_LOG=", system manufacturer kept stock"
+  [ -f "$CAM_CRASH_FILE" ] && [ "$STOCK_GLOBAL_MFR" = "1" ] && STOCK_LOG="$STOCK_LOG after a camera crash"
   echo "Zygisk ($ZYGISK_BACKEND): mfr=$MFR from $KB (per-app, Pixel Camera excluded${STOCK_LOG})" > "$LOG"
 fi

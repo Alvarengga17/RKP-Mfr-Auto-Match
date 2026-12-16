@@ -304,6 +304,86 @@ chk "hot-apply: marks hot_applied when prop changes after boot" '[ -f "$T/data/a
 run
 chk "boot: clears hot_applied marker" '[ ! -e "$T/data/adb/rkp_mfr_auto.hot_applied" ]'
 
+# --- brand and Android version: Samsung keeps its own value from Android 17 (where the crash is reported and Duck gets
+# the per-process override); below that the prop is changed for the whole phone, as up to v0.4.5
+STAMP="$T/data/adb/rkp_mfr_auto.global_since"
+MARK="$T/data/adb/rkp_mfr_auto.cam_crash"
+TS="$T/data/tombstones"
+phone samsung "SM-S928B" e3q
+echo 36 > "$T/props/ro.build.version.sdk"
+run
+chk "Samsung, Android 16: ro.product.manufacturer is set for the whole phone" '[ "$(prop ro.product.manufacturer)" = Google ]'
+chk "Samsung, Android 16: status says STOCK_GLOBAL_MFR=0" 'run --status | grep -qx "STOCK_GLOBAL_MFR=0"'
+chk "Samsung, Android 16: the safety net stamp is set" '[ -f "$STAMP" ]'
+phone samsung "SM-A325F" a32
+echo 33 > "$T/props/ro.build.version.sdk"
+run
+chk "Samsung, Android 13: set for the whole phone too" '[ "$(prop ro.product.manufacturer)" = Google ]'
+phone samsung "SM-S938B" pa3q
+echo 37 > "$T/props/ro.build.version.sdk"
+run
+chk "Samsung, Android 17: kept stock" '[ "$(prop ro.product.manufacturer)" = samsung ]'
+chk "Samsung, Android 17: status names the rule" 'run --status | grep -q "^STOCK_REASON=known phone (samsung, SDK 37)"'
+chk "Samsung, Android 17: no safety net stamp" '[ ! -e "$STAMP" ]'
+phone samsung "SM-S938B" pa3q
+echo 38 > "$T/props/ro.build.version.sdk"
+run
+chk "Samsung, a newer Android: kept stock" '[ "$(prop ro.product.manufacturer)" = samsung ]'
+phone meizu "MEIZU 20" meizu20
+echo 36 > "$T/props/ro.build.version.sdk"
+run
+chk "Meizu 20, Android 16: kept stock (every version)" '[ "$(prop ro.product.manufacturer)" = meizu ]'
+phone meizu "MEIZU 20 Pro" meizu20pro
+echo 33 > "$T/props/ro.build.version.sdk"
+run
+chk "Meizu 20 Pro, Android 13: kept stock" '[ "$(prop ro.product.manufacturer)" = meizu ]'
+
+# --- the camera safety net: a camera service crash after the whole-phone change switches the phone to its own value
+tomb() {  # tomb NAME PROCESS [old]: a crash dump of PROCESS
+  mkdir -p "$TS"
+  printf '*** *** ***\nBuild fingerprint: x\npid: 812, tid: 840, name: provider  >>> %s <<<\nsignal 6 (SIGABRT)\n' "$2" > "$TS/$1"
+  [ "$3" = old ] && touch -d "2020-01-01 00:00:00" "$TS/$1"
+}
+sam16() { phone samsung "SM-S928B" e3q; echo 36 > "$T/props/ro.build.version.sdk"; run; touch -d "2026-01-01 00:00:00" "$STAMP"; }
+sam16
+chk "safety net: nothing marked without a crash" '[ "$(run --cam-check)" = "CAM_CRASH=0" ] && [ ! -e "$MARK" ]'
+tomb tombstone_00 /system/bin/surfaceflinger
+chk "safety net: another program's crash does not count" '[ "$(run --cam-check)" = "CAM_CRASH=0" ]'
+tomb tombstone_01 /vendor/bin/hw/vendor.samsung.hardware.camera.provider-service_64 old
+chk "safety net: a camera crash from before the change does not count" '[ "$(run --cam-check)" = "CAM_CRASH=0" ]'
+tomb tombstone_02.pb /vendor/bin/hw/vendor.samsung.hardware.camera.provider-service_64
+chk "safety net: the .pb copy is not read" '[ "$(run --cam-check)" = "CAM_CRASH=0" ]'
+chk "safety net: a read-only run never marks" 'run --status >/dev/null; [ ! -e "$MARK" ]'
+tomb tombstone_03 /vendor/bin/hw/vendor.samsung.hardware.camera.provider-service_64
+chk "safety net: a Samsung camera service crash marks the phone" '[ "$(run --cam-check)" = "CAM_CRASH=1" ] && grep -q "tombstone_03 /vendor/bin/hw/vendor.samsung.hardware.camera.provider-service_64" "$MARK"'
+run --hot-apply >/dev/null
+chk "safety net: the hot apply puts the phone's own value back" '[ "$(prop ro.product.manufacturer)" = samsung ]'
+chk "safety net: the Zygisk part is told (stock mode in the settings file)" 'grep -qx "STOCK_GLOBAL_MFR=1" "$CONF"'
+chk "safety net: a reboot is asked" '[ -f "$T/data/adb/rkp_mfr_auto.reboot" ]'
+chk "safety net: the stamp is gone (no more counting)" '[ ! -e "$STAMP" ]'
+chk "safety net: status gives the reason" 'run --status | grep -q "^STOCK_REASON=camera crash seen (/vendor/bin/hw/vendor.samsung.hardware.camera.provider-service_64)"'
+run
+chk "safety net: kept stock at the next boot" '[ "$(prop ro.product.manufacturer)" = samsung ] && grep -qx "STOCK_GLOBAL_MFR=1" "$CONF"'
+chk "safety net: the boot line says why" 'grep -q "kept stock after a camera crash" "$MOD/last.log"'
+rm -f "$MARK"; rm -rf "$TS"
+run
+chk "safety net: deleting the mark tries the change again" '[ "$(prop ro.product.manufacturer)" = Google ]'
+for proc in /vendor/bin/hw/android.hardware.camera.provider@2.4-service_64 /vendor/bin/hw/vendor.qti.camera.provider-service_64 /vendor/bin/hw/camerahalserver; do
+  phone Xiaomi "2407FPN8EG" degas; run; touch -d "2026-01-01 00:00:00" "$STAMP"
+  tomb tombstone_05 "$proc"
+  chk "safety net, any brand: ${proc##*/} counts" '[ "$(run --cam-check)" = "CAM_CRASH=1" ]'
+done
+run --hot-apply >/dev/null
+chk "safety net, any brand: switched to the phone's own value" '[ "$(prop ro.product.manufacturer)" = Xiaomi ]'
+phone Xiaomi "2407FPN8EG" degas
+run
+chk "other phone: the safety net stamp is set" '[ -f "$STAMP" ]'
+phone google "Pixel 9" tokay
+for p in ro.product.manufacturer ro.product.vendor.manufacturer ro.product.system.manufacturer ro.product.brand; do echo Google > "$T/props/$p"; done
+touch "$STAMP"
+run
+chk "keybox maker is the phone's own: no stamp (nothing changed, crashes are not ours)" '[ ! -e "$STAMP" ]'
+
 # --- --restart-apps rejects path traversal entries (., .., a..b)
 chk "restart-apps: rejects . and .. traversal" '[ "$(run --restart-apps . .. a..b)" = "STOPPED=0 AUTOSTARTED=0" ]'
 
