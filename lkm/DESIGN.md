@@ -60,27 +60,86 @@ sniffs the CBOR at `->data`, and if it is the provisioning map:
 `i2d` is called twice by conscrypt (measure with `out=NULL`, then fill); the
 first call shrinks `->length`, the second sees `green` already and is a no-op.
 
+The CBOR walker (`kernel/rkpvb_cbor.h`, pure byte logic) measures every
+definite-length item — 1/2/4/8-byte arguments, tags, simple values and floats —
+so the undocumented, nested key 5 that precedes key 8 in real RKP maps is
+skipped correctly. It changes nothing when it meets what it cannot measure
+(indefinite lengths, nesting deeper than 16). `tests/rkpvb_cbor.test.sh` builds
+the same header on the host and runs it against real-shaped maps.
+
+### Stepping past the breakpoint
+
+A breakpoint exception is taken *before* the instruction runs, and arm64 has no
+resume flag (x86 has `RF`): returning to the same PC hits the same breakpoint
+again. `arch/arm64/kernel/hw_breakpoint.c` only steps a thread past a hit when
+the perf event uses perf's **default** overflow handler
+(`is_default_overflow_handler()`); with a custom handler — ours, or ptrace's — it
+assumes the owner moves the thread on. The first build did not, so a hooked Duck
+thread re-hit `i2d_ASN1_OCTET_STRING` forever at 100% CPU: Duck's TEE scan froze
+on its first `getExtensionValue()` (the key attestation extension, before map[8]
+was ever read) and Android reported or killed the app.
+
+`rkpvb_step_over()` now runs on every hit and does what the kernel does for a
+default handler, user-mode branch:
+
+1. `current->thread.debug.bps_disabled = 1`;
+2. clear `DBGBCR<n>_EL1.E` on this CPU for every enabled EL0 slot
+   (`toggle_bp_registers(AARCH64_DBG_REG_BCR, DBG_ACTIVE_EL0, 0)`; slots counted
+   from this CPU's `ID_AA64DFR0_EL1.BRPs`, never beyond);
+3. unless a watchpoint step is already pending, `user_enable_single_step()`:
+   set `TIF_SINGLESTEP` and `SPSR.SS` (or `suspended_step` if something else is
+   stepping).
+
+After one instruction the software-step exception reaches the kernel's own
+`reinstall_suspended_bps()` (5.10 to 6.12) / `try_step_suspended_breakpoints()`
+(6.18), which sees `bps_disabled`, switches the EL0 slots back on and ends the
+step — no `SIGTRAP` reaches the app. Because `bps_disabled` is per task,
+`hw_breakpoint_thread_switch()` and the install path keep the slots off if the
+thread is preempted or migrates before the step. The same fields and flags exist
+unchanged in every KMI from android12-5.10 to android17-6.18. A second slot
+firing in the same exception finds `bps_disabled` already set and does nothing,
+so a step is never armed twice (that would end in a stray `SIGTRAP`).
+
 ### The Duck-only lock
 
 There is **no package or app-list module parameter**. The target is the
 compile-time constant `TARGET_PKG = "com.eltavine.duckdetector"` in
-`kernel/rkpvb.c`. The loader fills in `duck_uid` purely from that package (the
-owner of `/data/data/com.eltavine.duckdetector`), and that uid is only a filter
-for which processes are worth arming. The authority is in the handler: the first
-time the breakpoint fires in a process it reads that process's own `argv[0]`
-(`mm->arg_start`) and, unless it is exactly `TARGET_PKG`, marks the process `N`
-and never patches it. A hand-edited `insmod` line with another uid therefore
+`kernel/rkpvb.c`. The loader fills in `duck_uid` purely from that package (its
+line in `/data/system/packages.list`, else the owner of its data folder), and
+that uid is only a filter for which processes are worth arming. The authority is
+in the handler: before patching a process it reads that process's own `argv[0]`
+(`mm->arg_start`), which must be exactly `TARGET_PKG` — the 25 bytes **and** the
+NUL after them. Duck's own helper processes
+(`com.eltavine.duckdetector:ksu_timing`, `:srcu_timing`,
+`:zygisk_fd_detector`, its app zygote) share its uid but never match, and
+neither does a look-alike package that merely starts with the name (the first
+build compared only the first 25 bytes). An unconfirmed process is re-checked on
+each hit, since the zygote renames `argv[0]` only in `bindApplication`; a match
+is remembered as `Y`. A hand-edited `insmod` line with another uid therefore
 still cannot spoof `vb_state` for any app but Duck.
+
+Processes are tracked as **(tgid, group leader's `start_time`)** in a 32-slot
+table with least-recently-seen eviction. Duck starts 4–5 processes with its uid
+per launch; the first build had 8 slots that were never freed, so after about
+two launches new Duck processes went untracked and the patch silently stopped
+working. Keying on the start time also means a later process that reuses an old
+Duck pid can never inherit Duck's `Y`.
 
 ### Lifecycle (hot load / unload)
 
 | hook | purpose |
 |------|---------|
-| kprobe `commit_creds` | a zygote child took an app uid matching `duck_uid`: track the tgid, queue a task_work that arms the (main) thread |
-| kprobe `wake_up_new_task` | a new thread of a tracked tgid: queue a task_work so it self-arms |
-| module init | hot load while Duck is already running: snapshot its threads and arm each |
-| arm time | dead armed entries are reaped here (process context), bounding memory without an exit hook |
-| module exit | unregister every breakpoint and drop both kprobes — `rmmod` works at runtime |
+| kprobe `commit_creds` | a zygote child took an app uid matching `duck_uid`: track the process, queue a task_work that arms the (main) thread before it runs more user code |
+| kprobe `wake_up_new_task` | a new thread (not a new process) of a tracked process: queue a task_work so it self-arms before it runs |
+| module init | hot load while Duck is already running: track every live process with Duck's appid and arm each of their threads (up to 512) |
+| arm time | dead armed entries are reaped here (process context), bounding memory without an exit hook; a thread is never armed twice |
+| module exit | drop both kprobes, wait for queued task_works (module code) to run, then unregister every breakpoint — `rmmod` works at runtime |
+
+Breakpoints are deliberately **not** perf-inherited (`attr.inherit`): a fork
+child that Duck traces to read and write its debug slots
+(`hwdebug_observation.cpp`, six `NT_ARM_HW_BREAK` slots via `PTRACE_SETREGSET`)
+must find all of them free, or the sixth write fails with `ENOSPC` and Duck
+reports an anomaly.
 
 **Context safety:** the breakpoint handler and both kprobe pre-handlers run in
 atomic context, so they only touch a small spinlock-guarded tgid-state table and
@@ -96,6 +155,25 @@ conscrypt `libcrypto.so` (or `libjavacrypto.so` when BoringSSL is linked static)
 and prints the VA. The loader passes it as `bp_addr`. The helper must run after
 zygote is up, i.e. not at `post-fs-data` — which is why loading is done after
 boot, on demand (and is also why hot load is natural here).
+
+### Load at boot
+
+`service.sh` runs `rkpvb_lkm.sh boot` in the background, only when
+`/data/adb/rkp_mfr_auto.vb_lkm_auto` exists. It runs shortly after
+`sys.boot_completed`, which on a phone with a lock screen is **before the first
+unlock**: credential-encrypted storage (`/data/data` = `/data/user/0`) is still
+locked and package folder names there do not resolve. The first build read
+Duck's uid from `/data/data/<pkg>`, so at boot it always got `no-duck` and quit
+silently. The uid now comes from `/data/system/packages.list` (then
+`/data/user_de/0/<pkg>`, device-encrypted), both readable at the lock screen.
+
+Boot mode retries every 5 s for about a minute on `no-duck`/`no-va`, writes its
+result to `/data/adb/rkp_mfr_auto.vb_lkm_boot` (`status` prints it as
+`RKPVB_BOOT`, the WebUI as *At last boot*), and keeps a guard file
+(`rkp_mfr_auto.vb_lkm_guard`) from just before `insmod` until 15 s after a
+successful load. Finding the guard at the next boot means that boot died while
+loading: boot mode deletes the opt-in flag instead of loading, and reports
+`boot-guard`.
 
 ## Build / CI
 

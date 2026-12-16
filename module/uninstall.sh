@@ -27,6 +27,9 @@ rm -f /data/adb/rkp_mfr_auto.conf \
       /data/adb/rkp_mfr_auto.hot_applied \
       /data/adb/rkp_mfr_auto.cam_crash \
       /data/adb/rkp_mfr_auto.global_since \
+      /data/adb/rkp_mfr_auto.vb_lkm_auto \
+      /data/adb/rkp_mfr_auto.vb_lkm_boot \
+      /data/adb/rkp_mfr_auto.vb_lkm_guard \
       /data/adb/rkp_mfr_auto.log
 rm -f /data/adb/rkp_mfr_auto.seen.* /data/adb/rkp_mfr_auto.cam_auto.*.tmp /data/adb/rkp_mfr_auto.cross.tmp /data/adb/rkp_mfr_auto.*.restore.tmp
 rm -rf /data/adb/rkp_mfr_auto_export /data/adb/rkp_mfr_auto_backup /data/adb/rkp_mfr_auto_tmp

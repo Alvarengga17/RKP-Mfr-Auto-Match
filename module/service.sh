@@ -21,13 +21,14 @@ sleep 3
 run_pfs --scan-cams >/dev/null 2>&1
 
 # Opt-in only: auto-load the Duck-only RKP vb_state kernel object at boot. OFF by
-# default so a bad object can never bootloop the phone - a reboot comes up with
-# the module not loaded. Turn it on by creating the flag (WebUI, or by hand), and
-# only after it has been verified with a manual `rkpvb_lkm.sh load`. zygote must
-# be up for the VA helper, which is why this runs here (late), not in post-fs-data.
+# default; turn it on by creating the flag (WebUI, or by hand), and only after it
+# has been verified with a manual `rkpvb_lkm.sh load`. zygote must be up for the
+# VA helper, which is why this runs here (late), not in post-fs-data. The boot
+# mode retries for about a minute, records its result for the WebUI, and switches
+# itself off if the previous boot died while loading the object (bootloop guard,
+# see cmd_boot in rkpvb_lkm.sh). Background, so the camera watch below starts now.
 if [ -f /data/adb/rkp_mfr_auto.vb_lkm_auto ] && [ -f "$MODDIR/rkpvb_lkm.sh" ]; then
-  sleep 5
-  sh "$MODDIR/rkpvb_lkm.sh" load >/dev/null 2>&1
+  sh "$MODDIR/rkpvb_lkm.sh" boot >/dev/null 2>&1 &
 fi
 
 # Camera safety net, live part (camera_crash_check in post-fs-data.sh has the rules). While ro.product.manufacturer

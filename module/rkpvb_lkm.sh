@@ -18,14 +18,20 @@
 #   kmi                 print the detected GKI KMI (android14-6.1, ...) or empty
 #   va                  print the resolved breakpoint VA (needs zygote64 up)
 #   load [debug]        resolve uid+VA, insmod the object; debug=1 for verbose dmesg
+#   boot                load at boot (service.sh, only when the user turned it on):
+#                       retries, records the result, bootloop guard - see cmd_boot
 #   unload              rmmod the object
-#   status              RKPVB_* lines: KMI, ko, loaded, uid, va
+#   status              RKPVB_* lines: KMI, ko, loaded, uid, load-at-boot and its last result
 #
 # Hot (un)load: load and unload may be run at any time after boot; the object
-# arms Duck's threads on the next attestation read and a plain unload removes it
-# cleanly. Nothing here auto-runs at boot unless service.sh is told to (off by
-# default - see docs/troubleshooting.md), so a bad build can never bootloop: a
-# reboot comes up with the module not loaded.
+# arms Duck's threads at once (and every new one) and a plain unload removes it
+# cleanly. Nothing here auto-runs at boot unless the user turned load-at-boot on
+# (off by default - see docs/troubleshooting.md, RKP-08), and even then a boot
+# that dies while loading it turns it back off (cmd_boot), so a bad build cannot
+# bootloop the phone.
+#
+# Runs under the root manager's BusyBox sh (boot) and Android's sh (WebUI): keep
+# it to plain POSIX sh and commands both have.
 
 MODDIR="${0%/*}"
 KODIR="$MODDIR/lkm/ko"
@@ -36,6 +42,12 @@ HELPERDIR="$MODDIR/lkm/helper"
 DUCK_PKG="com.eltavine.duckdetector"
 
 MODNAME="rkpvb"
+
+# Runtime state, next to the module's other files in /data/adb (tests point it elsewhere).
+ADB_DIR="${RKPVB_TEST_ADB:-/data/adb}"
+AUTOFLAG="$ADB_DIR/rkp_mfr_auto.vb_lkm_auto"     # load at every boot (the WebUI toggle)
+BOOTSTATE="$ADB_DIR/rkp_mfr_auto.vb_lkm_boot"    # the last boot attempt's result, for the WebUI
+GUARD="$ADB_DIR/rkp_mfr_auto.vb_lkm_guard"       # exists while a boot load is in flight
 
 detect_kmi() {
   _r=$(uname -r)
@@ -54,13 +66,34 @@ detect_abi() {
 
 is_loaded() { grep -q "^$MODNAME " /proc/modules 2>/dev/null; }
 
-# Duck's uid = owner of its data dir. Empty if Duck is not installed.
+# Duck's uid. Empty if Duck is not installed.
+# /data/system/packages.list and the device-encrypted /data/user_de/0/<pkg> can be
+# read from early boot on. /data/data/<pkg> is credential-encrypted: until the
+# first unlock after a reboot its name does not resolve, which is why load at boot
+# (it runs at the lock screen) used to find no Duck and give up. It is the last
+# fallback only.
 resolve_uid() {
   [ -n "$RKPVB_TEST_UID" ] && { printf '%s' "$RKPVB_TEST_UID"; return; }
-  _dir="/data/data/$DUCK_PKG"
-  [ -n "$RKPVB_TEST_PKGDIR" ] && _dir="$RKPVB_TEST_PKGDIR"
-  [ -d "$_dir" ] || return 1
-  stat -c '%u' "$_dir" 2>/dev/null
+  if [ -n "$RKPVB_TEST_PKGDIR" ]; then
+    _list="$RKPVB_TEST_PKGLIST"; _dirs="$RKPVB_TEST_PKGDIR"
+  else
+    _list="${RKPVB_TEST_PKGLIST:-/data/system/packages.list}"
+    _dirs="/data/user_de/0/$DUCK_PKG /data/data/$DUCK_PKG"
+  fi
+  # packages.list: "<package> <uid> <debuggable> <data dir> <seinfo> <gids>"
+  if [ -n "$_list" ] && [ -r "$_list" ]; then
+    while read -r _p _u _rest; do
+      if [ "$_p" = "$DUCK_PKG" ]; then
+        case "$_u" in ''|*[!0-9]*) ;; *) printf '%s' "$_u"; return 0 ;; esac
+      fi
+    done < "$_list"
+  fi
+  for _dir in $_dirs; do
+    [ -d "$_dir" ] || continue
+    _u=$(stat -c '%u' "$_dir" 2>/dev/null)
+    case "$_u" in ''|*[!0-9]*) ;; *) printf '%s' "$_u"; return 0 ;; esac
+  done
+  return 1
 }
 
 # Breakpoint VA from the helper (reads the 64-bit zygote's maps). Empty if it cannot.
@@ -109,6 +142,53 @@ cmd_load() {
   echo "RKPVB_VA=$_va"
 }
 
+# Load at boot. service.sh runs this in the background only when $AUTOFLAG exists.
+#  - Retries every 5 s for about a minute while Duck's uid or the zygote cannot be
+#    read yet (no-duck / no-va); any other failure is final.
+#  - Writes the outcome to $BOOTSTATE ("pending" while it runs), which status
+#    reports and the WebUI shows, since nobody sees this run's output.
+#  - Bootloop guard: $GUARD exists from just before each load until 15 s after a
+#    successful one. Finding it at the next boot means that boot died inside or
+#    right after loading the object, so load at boot is switched off rather than
+#    tried again: the phone comes up without the object and the WebUI says why.
+cmd_boot() {
+  if [ -f "$GUARD" ]; then
+    rm -f "$GUARD" "$AUTOFLAG"
+    echo "boot-guard" > "$BOOTSTATE"
+    echo "RKPVB_STATE=boot-guard"
+    return 1
+  fi
+  echo "pending" > "$BOOTSTATE"
+  _try=0
+  while :; do
+    touch "$GUARD"
+    _st=$(cmd_load 0 | sed -n 's/^RKPVB_STATE=//p' | head -n 1)
+    _st=${_st:-load-failed}
+    case "$_st" in
+      loaded|loaded-insmod)
+        echo "$_st" > "$BOOTSTATE"
+        echo "RKPVB_STATE=$_st"
+        sleep "${RKPVB_GUARD_SECS:-15}"
+        rm -f "$GUARD"
+        return 0
+        ;;
+    esac
+    rm -f "$GUARD"
+    _try=$((_try + 1))
+    case "$_st" in
+      no-duck|no-va)
+        if [ "$_try" -lt "${RKPVB_BOOT_TRIES:-12}" ]; then
+          sleep "${RKPVB_RETRY_SECS:-5}"
+          continue
+        fi
+        ;;
+    esac
+    echo "$_st" > "$BOOTSTATE"
+    echo "RKPVB_STATE=$_st"
+    return 1
+  done
+}
+
 cmd_unload() {
   if [ -n "$RKPVB_TEST" ]; then echo "RKPVB_STATE=test-skip"; return 0; fi
   rmmod "$MODNAME" 2>/dev/null
@@ -121,6 +201,13 @@ cmd_status() {
   echo "RKPVB_KMI=$_kmi"
   echo "RKPVB_KO=$KODIR/$_kmi.ko"
   echo "RKPVB_ABI=$(detect_abi)"
+  if [ -f "$AUTOFLAG" ]; then echo "RKPVB_AUTO=1"; else echo "RKPVB_AUTO=0"; fi
+  if [ -f "$BOOTSTATE" ]; then
+    _b=$(head -n 1 "$BOOTSTATE" 2>/dev/null)
+    echo "RKPVB_BOOT=${_b:-none}"
+  else
+    echo "RKPVB_BOOT=none"
+  fi
   if [ -n "$RKPVB_TEST" ]; then echo "RKPVB_STATE=test"; return 0; fi
   _uid=$(resolve_uid); echo "RKPVB_UID=${_uid:-none}"
   is_loaded && echo "RKPVB_STATE=loaded" || echo "RKPVB_STATE=off"
@@ -130,8 +217,9 @@ case "$1" in
   kmi)    detect_kmi ;;
   va)     resolve_va ;;
   load)   cmd_load "$2" ;;
+  boot)   cmd_boot ;;
   unload) cmd_unload ;;
   status) cmd_status ;;
-  *) echo "usage: rkpvb_lkm.sh kmi|va|load [debug]|unload|status" >&2; exit 2 ;;
+  *) echo "usage: rkpvb_lkm.sh kmi|va|load [debug]|boot|unload|status" >&2; exit 2 ;;
 esac
 exit 0

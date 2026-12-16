@@ -891,6 +891,10 @@
             <span class="kv-key" data-i18n="lkm.status">Kernel patch</span>
             <span class="kv-val" id="lkmStatus">-</span>
           </div>
+          <div class="kv-row" id="lkmBootRow" style="display:none;">
+            <span class="kv-key" data-i18n="lkm.boot">At last boot</span>
+            <span class="kv-val" id="lkmBoot">-</span>
+          </div>
           <div style="display:flex;flex-wrap:wrap;gap:8px;margin:10px 0;">
             <button type="button" class="btn-chip primary" id="lkmLoadBtn" data-i18n="lkm.load">Load now</button>
             <button type="button" class="btn-chip" id="lkmUnloadBtn" data-i18n="lkm.unload">Unload</button>
@@ -1276,6 +1280,7 @@
   var SCRIPT_PATH = "/data/adb/modules/rkp_mfr_auto/post-fs-data.sh";
   var RKPVB_SH = "/data/adb/modules/rkp_mfr_auto/rkpvb_lkm.sh";       // Duck-only boot-state LKM loader
   var VB_AUTO_PATH = "/data/adb/rkp_mfr_auto.vb_lkm_auto";            // opt-in auto-load at boot
+  var VB_BOOT_PATH = "/data/adb/rkp_mfr_auto.vb_lkm_boot";            // result of the last boot load
   var CONF_PATH = "/data/adb/rkp_mfr_auto.conf";
   var DEV_FLAG = "/data/adb/rkp_mfr_auto.dev";   // the developer option: until=<epoch seconds> or until=forever
   var EXCLUDE_PATH = "/data/adb/rkp_mfr_auto.exclude";
@@ -1508,7 +1513,8 @@
       "lkm.load": "Load now",
       "lkm.unload": "Unload",
       "lkm.auto": "Load at every boot",
-      "lkm.autoDesc": "Off by default. Turn on only after a manual Load has worked, so a bad object can never bootloop the phone.",
+      "lkm.autoDesc": "Off by default. Turn on only after a manual Load has worked. If a boot ever dies while loading the object, the next boot skips it and turns this off, so it cannot bootloop the phone.",
+      "lkm.boot": "At last boot",
       "lkm.st.loaded": "loaded (Duck-only, kernel breakpoint)",
       "lkm.st.loadedInsmod": "loaded via insmod (Duck-only)",
       "lkm.st.off": "not loaded",
@@ -1517,6 +1523,9 @@
       "lkm.st.noKo": "no kernel object for this device — build in CI",
       "lkm.st.noVa": "could not read the breakpoint address (is the phone booted?)",
       "lkm.st.failed": "load failed — see the debug log",
+      "lkm.st.pending": "still loading (retries for about a minute)",
+      "lkm.st.bootGuard": "skipped: the previous boot died while loading it, so load at boot was turned off",
+      "lkm.st.none": "not tried yet — reboot to try",
       "toast.lkmLoaded": "Boot-state patch loaded for Duck",
       "toast.lkmUnloaded": "Boot-state patch unloaded",
       "toast.lkmAuto": "Load at boot turned on",
@@ -1849,7 +1858,8 @@
       "lkm.load": "立即加载",
       "lkm.unload": "卸载",
       "lkm.auto": "每次开机加载",
-      "lkm.autoDesc": "默认关闭。请仅在手动“加载”成功后开启，以免有问题的对象导致手机 bootloop。",
+      "lkm.autoDesc": "默认关闭。请仅在手动“加载”成功后开启。若某次开机在加载对象时崩溃，下次开机会跳过加载并自动关闭此选项，因此不会导致手机 bootloop。",
+      "lkm.boot": "上次开机",
       "lkm.st.loaded": "已加载（仅 Duck，内核断点）",
       "lkm.st.loadedInsmod": "已通过 insmod 加载（仅 Duck）",
       "lkm.st.off": "未加载",
@@ -1858,6 +1868,9 @@
       "lkm.st.noKo": "没有适配此设备的内核对象——请在 CI 构建",
       "lkm.st.noVa": "无法读取断点地址（手机是否已开机完成？）",
       "lkm.st.failed": "加载失败——请查看调试日志",
+      "lkm.st.pending": "仍在加载（约一分钟内重试）",
+      "lkm.st.bootGuard": "已跳过：上次开机在加载时崩溃，因此已关闭开机加载",
+      "lkm.st.none": "尚未尝试——重启后生效",
       "toast.lkmLoaded": "已为 Duck 加载启动状态补丁",
       "toast.lkmUnloaded": "已卸载启动状态补丁",
       "toast.lkmAuto": "已开启开机加载",
@@ -4044,22 +4057,24 @@
     var map = {
       "loaded": "lkm.st.loaded", "loaded-insmod": "lkm.st.loadedInsmod", "off": "lkm.st.off",
       "no-duck": "lkm.st.noDuck", "no-kmi": "lkm.st.noKmi", "no-ko": "lkm.st.noKo",
-      "no-va": "lkm.st.noVa", "load-failed": "lkm.st.failed"
+      "no-va": "lkm.st.noVa", "load-failed": "lkm.st.failed",
+      "pending": "lkm.st.pending", "boot-guard": "lkm.st.bootGuard", "boot-none": "lkm.st.none"
     };
     return map[state] ? t(map[state]) : (state || t("lkm.st.off"));
   }
   function loadLkmStatus() {
     ksuExec("sh " + RKPVB_SH + " status").then(function (res) {
-      var state = "", out = (res && res.stdout) || "";
+      var st = {}, out = (res && res.stdout) || "";
       out.split("\n").forEach(function (ln) {
-        var m = ln.match(/^RKPVB_STATE=(.*)$/);
-        if (m) state = m[1].trim();
+        var m = ln.match(/^RKPVB_([A-Z]+)=(.*)$/);
+        if (m) st[m[1]] = m[2].trim();
       });
-      dyn(document.getElementById("lkmStatus")).textContent = lkmStateLabel(state);
-    });
-    // reflect the load-at-boot flag on its toggle
-    ksuExec('[ -f "' + VB_AUTO_PATH + '" ] && echo 1 || echo 0').then(function (r) {
-      document.getElementById("lkmAutoToggle").checked = String((r && r.stdout) || "").indexOf("1") === 0;
+      dyn(document.getElementById("lkmStatus")).textContent = lkmStateLabel(st.STATE || "");
+      // the load-at-boot flag on its toggle, and what the last boot load did: nobody sees that run's output
+      document.getElementById("lkmAutoToggle").checked = st.AUTO === "1";
+      var boot = st.BOOT || "none";
+      document.getElementById("lkmBootRow").style.display = (st.AUTO === "1" || boot === "boot-guard") ? "" : "none";
+      dyn(document.getElementById("lkmBoot")).textContent = lkmStateLabel(boot === "none" ? "boot-none" : boot);
     });
   }
   document.getElementById("lkmHelp").addEventListener("click", function () { openExternalUrl(helpUrl("RKP-08")); });
@@ -4077,8 +4092,8 @@
   });
   document.getElementById("lkmAutoToggle").addEventListener("change", function () {
     var on = this.checked;
-    ksuExec(on ? 'touch "' + VB_AUTO_PATH + '"' : 'rm -f "' + VB_AUTO_PATH + '"')
-      .then(function () { showToast(on ? t("toast.lkmAuto") : t("toast.lkmAutoOff")); });
+    ksuExec(on ? 'touch "' + VB_AUTO_PATH + '" && rm -f "' + VB_BOOT_PATH + '"' : 'rm -f "' + VB_AUTO_PATH + '"')
+      .then(function () { showToast(on ? t("toast.lkmAuto") : t("toast.lkmAutoOff")); loadLkmStatus(); });
   });
 
   document.getElementById("themeGrid").addEventListener("click", function (e) {

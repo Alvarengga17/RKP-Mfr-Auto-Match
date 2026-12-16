@@ -22,7 +22,9 @@
 //   anywhere: not in .text, not in the GOT, not as a COW page. It is set only
 //   on Duck's own threads, as a per-task perf breakpoint, so no other process
 //   on the phone is affected and the global boot state is never altered - we do
-//   not lie to anything except the one detector the user pointed us at.
+//   not lie to anything except the one detector the user pointed us at. It is
+//   not a ptrace breakpoint either, so the NT_ARM_HW_BREAK regset Duck reads
+//   from a traced child of its own stays empty.
 //
 // WHERE THE BREAKPOINT SITS
 //   Conscrypt reads an X.509 extension value with
@@ -38,51 +40,90 @@
 //   signature check use BoringSSL's saved original DER, so rewriting this parsed
 //   copy leaves all signatures valid.
 //
+// STEPPING PAST THE BREAKPOINT (arm64) - read this before touching the handler
+//   A breakpoint exception is taken BEFORE the instruction runs. arm64 has no
+//   "resume flag" (x86 has RF), so returning to the same PC hits the same
+//   breakpoint again. The kernel's breakpoint handler only steps a thread past
+//   a hit when the perf event uses perf's DEFAULT overflow handler; with a
+//   custom handler (ours, or ptrace's) it assumes the owner moves the thread on.
+//   The first build of this module did not, so a hooked Duck thread re-hit
+//   i2d_ASN1_OCTET_STRING forever at 100% CPU: Duck's TEE scan froze on its
+//   very first getExtensionValue() and Android reported or killed the app.
+//
+//   rkpvb_step_over() therefore does, on EVERY hit, exactly what
+//   arch/arm64/kernel/hw_breakpoint.c does for a default handler: mark this
+//   thread's breakpoints suspended (thread.debug.bps_disabled), switch the EL0
+//   breakpoint slots off on this CPU, and arm a one-instruction software step.
+//   When the step completes, the kernel's own single-step handler
+//   (reinstall_suspended_bps / try_step_suspended_breakpoints) sees
+//   bps_disabled, switches the slots back on and ends the step - no SIGTRAP
+//   ever reaches the app. The per-task flag also keeps the slots off across a
+//   context switch or migration in between: hw_breakpoint_thread_switch() and
+//   the install path both honour it. Unchanged from 5.10 to 6.18.
+//
 // THE EDIT (size-safe)
 //   The CBOR value is a definite-length text string: 0x60|len then the bytes.
 //   A definite map header counts PAIRS, not bytes, so shrinking one value does
 //   not disturb the map header.
-//     * value length >= 5 (e.g. "orange"/"yellow"): overwrite with "green",
-//       shift the trailing CBOR bytes left by the difference, and shrink the
-//       ASN1_STRING->length so conscrypt copies up the shorter buffer.
+//     * value length >= 5 (e.g. "orange"/"yellow"): rewrite it as the 6-byte
+//       item 0x65 "green", shift the trailing CBOR bytes left by the
+//       difference, and shrink the ASN1_STRING->length so conscrypt copies up
+//       the shorter buffer.
 //     * value length < 5 (e.g. "red"): "green" would not fit, so instead flip
-//       the map KEY from 8 to 9 (both single CBOR bytes 0x08/0x09). Duck then
+//       the map KEY from 8 to 9 (its last byte, 0x08 -> 0x09). Duck then
 //       finds no vb_state at key 8 and - per its own logic, a missing/unverified
 //       state produces no row - raises no warning.
+//   The walker understands every definite-length CBOR item (1/2/4/8-byte
+//   arguments, tags, simple values, floats) so an undocumented nested key 5
+//   before key 8 is skipped correctly; it bails out, changing nothing, on
+//   anything it cannot measure (indefinite lengths, nesting deeper than
+//   CBOR_MAX_DEPTH).
 //
 // THE DUCK-ONLY LOCK (this is the whole point of the module)
 //   There is deliberately NO package or app-list module parameter. The target
 //   package is the compile-time constant TARGET_PKG below and nothing else.
 //     * duck_uid (a module param the loader fills in purely from TARGET_PKG) is
 //       only a cheap filter deciding which processes are worth arming.
-//     * The authority is enforced in-kernel, in the breakpoint handler: the
-//       first time the breakpoint fires in a process we read THAT process's own
-//       argv[0]; unless it is exactly TARGET_PKG we mark the process rejected
-//       and never patch a single byte of it.
+//     * The authority is enforced in-kernel, in the breakpoint handler: before
+//       patching a process we read THAT process's own argv[0] and it must be
+//       exactly TARGET_PKG - the same bytes AND the terminating NUL right after
+//       them, so Duck's own ":ksu_timing"-style helper processes and any
+//       look-alike package that merely starts with the name do not match. A
+//       process is re-checked on each hit until it matches (the zygote renames
+//       argv[0] only during bindApplication); a match is remembered per
+//       process instance.
+//     * A process instance is identified by its tgid AND its leader's start
+//       time, so a later, unrelated process that reuses Duck's old pid can
+//       never inherit Duck's state.
 //   So even a hand-edited insmod line that passes some other uid cannot make
 //   this module spoof vb_state for any app but Duck Detector.
 //
 // CONTEXT SAFETY
 //   The breakpoint handler and the kprobe pre-handlers run in atomic context
 //   (debug exception / preemption-disabled), so they must not sleep: they only
-//   touch the small tgid-state table under a spinlock, do nofault user copies,
-//   and defer anything that can sleep. All register/unregister of breakpoints
-//   (which can sleep) happens in process or workqueue context, guarded by a
-//   mutex, never from a handler.
+//   touch the small process-state table under a spinlock, do nofault user
+//   copies, flip this thread's own debug state, and defer anything that can
+//   sleep. All register/unregister of breakpoints (which can sleep) happens in
+//   process context, guarded by a mutex, never from a handler.
 //
 // LIFECYCLE / HOT (UN)LOAD
 //   commit_creds (kprobe)      - a zygote child just took an app uid; if its
-//                                appid matches duck_uid, start tracking the tgid
-//                                and queue a task_work that arms this thread.
-//   wake_up_new_task (kprobe)  - a new thread of a tracked tgid; queue a
-//                                task_work on it so it self-arms.
-//   module init                - hot load while Duck is already running: scan
-//                                for a live process whose appid matches and arm
-//                                each of its threads.
+//                                appid matches duck_uid, start tracking the
+//                                process and queue a task_work that arms this
+//                                thread before it runs any more user code.
+//   wake_up_new_task (kprobe)  - a new thread of a tracked process; queue a
+//                                task_work on it so it self-arms before it
+//                                runs. (Breakpoints are deliberately NOT
+//                                perf-inherited: a fork child Duck traces must
+//                                keep all of its debug slots free.)
+//   module init                - hot load while Duck is already running: every
+//                                live process with Duck's appid is tracked and
+//                                each of its threads armed.
 //   arm time                   - dead armed entries are reaped here (process
 //                                context), bounding memory without an exit hook.
-//   module exit                - free every remaining breakpoint and drop all
-//                                kprobes; the module can be rmmod'd at runtime.
+//   module exit                - drop both kprobes, wait for any queued
+//                                task_work (module code) to finish, then free
+//                                every breakpoint; rmmod works at runtime.
 //
 // This file is original work for RKP-Mfr-Auto-Match. It shares no code with any
 // private StrongBox-hiding module; only the generic "generic-GKI object loaded
@@ -105,7 +146,14 @@
 #include <linux/mutex.h>
 #include <linux/spinlock.h>
 #include <linux/task_work.h>
+#include <linux/atomic.h>
+#include <linux/delay.h>
+#include <linux/rcupdate.h>
+#include <linux/thread_info.h>
 #include <linux/err.h>
+#include <asm/debug-monitors.h>
+#include <asm/hw_breakpoint.h>
+#include <asm/sysreg.h>
 
 #define RKPVB_TAG "rkpvb: "
 
@@ -132,14 +180,33 @@ MODULE_PARM_DESC(debug, "verbose logging");
 
 #define dlog(fmt, ...) do { if (debug) pr_info(RKPVB_TAG fmt, ##__VA_ARGS__); } while (0)
 
-// ---- tgid state table (touched from atomic handlers: spinlock only) --------
-//  state: 0 = empty slot
-//         'U' = tracked, package not yet confirmed
-//         'Y' = confirmed Duck, patch allowed
-//         'N' = confirmed NOT Duck, never patch
-#define MAX_TRACKED 8
-static struct { pid_t tgid; char state; } tracked[MAX_TRACKED];
+static bool shutting_down;
+
+// ---- process-state table (touched from atomic handlers: spinlock only) -----
+//  state: 0 = empty slot / not tracked
+//         'U' = tracked (has Duck's appid), argv[0] not yet confirmed
+//         'Y' = argv[0] confirmed exactly TARGET_PKG, patch allowed
+//  A process is (tgid, leader start time). Slots are never left to fill up:
+//  Duck starts 4-5 processes with its uid per launch (main, :ksu_timing,
+//  :srcu_timing, :zygisk_fd_detector, its app zygote), so when the table is
+//  full the least recently seen process - normally long dead - gives up its
+//  slot. (The first build had 8 slots that were never freed, so after about
+//  two Duck launches new Duck processes went untracked and the patch silently
+//  stopped working.)
+#define MAX_TRACKED 32
+static struct {
+	pid_t tgid;
+	char state;
+	u64 born;       // group leader's start_time
+	u64 last;       // LRU stamp
+} tracked[MAX_TRACKED];
+static u64 tracked_tick;
 static DEFINE_SPINLOCK(tracked_lock);
+
+static u64 proc_born(struct task_struct *t)
+{
+	return t->group_leader->start_time;
+}
 
 static bool appid_is_duck(kuid_t uid)
 {
@@ -150,172 +217,172 @@ static bool appid_is_duck(kuid_t uid)
 	       (u % AID_USER_OFFSET) == (duck_uid % AID_USER_OFFSET);
 }
 
-static char tgid_state(pid_t tgid)
+static char tgid_state(pid_t tgid, u64 born)
 {
 	unsigned long flags;
 	char s = 0;
 	int i;
 	spin_lock_irqsave(&tracked_lock, flags);
 	for (i = 0; i < MAX_TRACKED; i++)
-		if (tracked[i].state && tracked[i].tgid == tgid) { s = tracked[i].state; break; }
+		if (tracked[i].state && tracked[i].tgid == tgid && tracked[i].born == born) {
+			s = tracked[i].state;
+			tracked[i].last = ++tracked_tick;
+			break;
+		}
 	spin_unlock_irqrestore(&tracked_lock, flags);
 	return s;
 }
 
-static void set_tgid_state(pid_t tgid, char state)
+// Insert or update. 'U' never downgrades an already confirmed 'Y'.
+static void set_tgid_state(pid_t tgid, u64 born, char state)
 {
 	unsigned long flags;
-	int i, slot = -1;
+	int i, slot = -1, lru = 0;
 	spin_lock_irqsave(&tracked_lock, flags);
 	for (i = 0; i < MAX_TRACKED; i++) {
-		if (tracked[i].state && tracked[i].tgid == tgid) { tracked[i].state = state; goto out; }
-		if (!tracked[i].state && slot < 0) slot = i;
+		if (tracked[i].state && tracked[i].tgid == tgid && tracked[i].born == born) {
+			if (state == 'Y' || tracked[i].state != 'Y')
+				tracked[i].state = state;
+			tracked[i].last = ++tracked_tick;
+			goto out;
+		}
+		if (!tracked[i].state) {
+			if (slot < 0)
+				slot = i;
+		} else if (tracked[i].last < tracked[lru].last) {
+			lru = i;
+		}
 	}
-	if (slot >= 0) { tracked[slot].tgid = tgid; tracked[slot].state = state; }
+	if (slot < 0)
+		slot = lru;     // full: evict the least recently seen process
+	tracked[slot].tgid = tgid;
+	tracked[slot].born = born;
+	tracked[slot].state = state;
+	tracked[slot].last = ++tracked_tick;
 out:
 	spin_unlock_irqrestore(&tracked_lock, flags);
 }
 
 // ---- CBOR surgery on the parsed extension value ---------------------------
-static bool is_vb_word(const unsigned char *p, int n)
+// Pure byte logic, kept in its own header so tests/rkpvb_cbor.test.sh can run it
+// on the build host against real-shaped provisioning maps.
+#include "rkpvb_cbor.h"
+
+// ---- the Duck-only check (atomic context) ---------------------------------
+// argv[0] must be exactly TARGET_PKG: the same bytes AND the NUL right after.
+static bool cmdline_is_target(void)
 {
-	if (n == 5 && !memcmp(p, "green", 5)) return true;
-	if (n == 6 && !memcmp(p, "orange", 6)) return true;
-	if (n == 6 && !memcmp(p, "yellow", 6)) return true;
-	if (n == 3 && !memcmp(p, "red", 3)) return true;
-	return false;
+	struct mm_struct *mm = current->mm;
+	char buf[sizeof(TARGET_PKG)];        // the name plus its terminating NUL
+	unsigned long start;
+	if (!mm)
+		return false;
+	start = READ_ONCE(mm->arg_start);
+	if (!start)
+		return false;
+	if (copy_from_user_nofault(buf, (void __user *)start, sizeof(buf)))
+		return false;
+	return buf[sizeof(buf) - 1] == '\0' &&
+	       !memcmp(buf, TARGET_PKG, sizeof(buf) - 1);
 }
 
-static int cbor_head(const unsigned char *p, int avail, int *val, int *hdr)
+// ---- stepping past our breakpoint (atomic context) ------------------------
+// See "STEPPING PAST THE BREAKPOINT" at the top. This mirrors the user-mode
+// branch of the kernel's breakpoint handler for a default perf handler; the
+// kernel's single-step handler undoes it.
+#define BCR_E           0x1ULL                  // DBGBCR<n>_EL1.E (enable)
+#define BCR_PMC_MASK    (0x3ULL << 1)           // DBGBCR<n>_EL1.PMC
+#define BCR_PMC_EL0     ((u64)AARCH64_BREAKPOINT_EL0 << 1)
+
+#define BCR_R(n) case n: AARCH64_DBG_READ(n, bcr, v); break
+#define BCR_W(n) case n: AARCH64_DBG_WRITE(n, bcr, v); break
+
+static u64 bcr_read(int n)
 {
-	unsigned char mt, ai;
-	if (avail < 1) return -1;
-	mt = p[0] >> 5;
-	ai = p[0] & 0x1f;
-	if (ai < 24)       { *val = ai;  *hdr = 1; }
-	else if (ai == 24) { if (avail < 2) return -1; *val = p[1]; *hdr = 2; }
-	else if (ai == 25) { if (avail < 3) return -1; *val = (p[1] << 8) | p[2]; *hdr = 3; }
-	else return -1;    // 4/8-byte lengths, indefinite: out of scope, bail
-	return mt;
+	u64 v = 0;
+	switch (n) {
+	BCR_R(0); BCR_R(1); BCR_R(2); BCR_R(3); BCR_R(4); BCR_R(5); BCR_R(6); BCR_R(7);
+	BCR_R(8); BCR_R(9); BCR_R(10); BCR_R(11); BCR_R(12); BCR_R(13); BCR_R(14); BCR_R(15);
+	}
+	return v;
 }
 
-// byte length of the CBOR item at p, for the shapes we expect; 0 if unsure.
-static int cbor_item_len(const unsigned char *p, int avail)
+static void bcr_write(int n, u64 v)
 {
-	int val, hdr, mt, i, n, each;
-	mt = cbor_head(p, avail, &val, &hdr);
-	if (mt < 0) return 0;
-	switch (mt) {
-	case 0: case 1:                      // uint / negint
-		return hdr;
-	case 2: case 3:                      // byte / text string
-		return (hdr + val <= avail) ? hdr + val : 0;
-	case 4:                              // array of val items
-		n = hdr;
-		for (i = 0; i < val; i++) {
-			each = cbor_item_len(p + n, avail - n);
-			if (!each) return 0;
-			n += each;
-		}
-		return n;
-	case 5:                              // map of val pairs
-		n = hdr;
-		for (i = 0; i < val * 2; i++) {
-			each = cbor_item_len(p + n, avail - n);
-			if (!each) return 0;
-			n += each;
-		}
-		return n;
-	default:
-		return 0;                        // tags/floats/simple: bail
+	switch (n) {
+	BCR_W(0); BCR_W(1); BCR_W(2); BCR_W(3); BCR_W(4); BCR_W(5); BCR_W(6); BCR_W(7);
+	BCR_W(8); BCR_W(9); BCR_W(10); BCR_W(11); BCR_W(12); BCR_W(13); BCR_W(14); BCR_W(15);
 	}
 }
 
-// Edit buf in place if it is the provisioning map with a vb_state at key 8.
-// Returns the (possibly smaller) length. did_edit is set if any byte changed.
-static int patch_vb(unsigned char *buf, int len, bool *did_edit)
+// breakpoint slots this CPU implements (ID_AA64DFR0_EL1.BRPs + 1); never touch
+// a DBGBCR beyond them, an unimplemented one is UNDEFINED.
+static int brps_here(void)
 {
-	int val, hdr, mt, off, i;
-	*did_edit = false;
-	mt = cbor_head(buf, len, &val, &hdr);
-	if (mt != 5)                         // top level must be the provisioning map
-		return len;
-	off = hdr;
-	for (i = 0; i < val; i++) {
-		int kval = 0, khdr, kmt, vval = 0, vhdr, vmt, vlen, keypos = off;
-		kmt = cbor_head(buf + off, len - off, &kval, &khdr);
-		if (kmt < 0) return len;
-		off += khdr;
-		vmt = cbor_head(buf + off, len - off, &vval, &vhdr);
-		if (vmt < 0) return len;
+	int n = (int)((read_sysreg(id_aa64dfr0_el1) >> 12) & 0xf) + 1;
+	return n > ARM_MAX_BRP ? ARM_MAX_BRP : n;
+}
 
-		if (kmt == 0 && kval == 8 && vmt == 3 && is_vb_word(buf + off + vhdr, vval)) {
-			unsigned char *v = buf + off + vhdr;
-			if (vval == 5 && !memcmp(v, "green", 5))
-				return len;                          // already green
-			if (vval >= 5) {                         // overwrite with "green"
-				int shrink = vval - 5, tail = off + vhdr + vval;
-				memcpy(v, "green", 5);
-				buf[off] = 0x60 | 5;                 // fix text-string header len
-				if (shrink)
-					memmove(v + 5, buf + tail, len - tail);
-				*did_edit = true;
-				dlog("vb_state -> green (was %d bytes)\n", vval);
-				return len - shrink;
-			}
-			buf[keypos] = 0x09;                      // "red": hide key 8 -> 9
-			*did_edit = true;
-			dlog("vb_state key 8->9 hidden (value was %d bytes)\n", vval);
-			return len;
-		}
-		vlen = cbor_item_len(buf + off, len - off);
-		if (!vlen) return len;
-		off += vlen;
+static void rkpvb_step_over(struct pt_regs *regs)
+{
+	struct debug_info *di = &current->thread.debug;
+	int i, n;
+
+	// Ours are EL0 breakpoints, so the hit is always from user mode. If this
+	// thread's breakpoints are already suspended, a step past this very hit is
+	// already set up (a duplicate slot fired in the same exception): arming a
+	// second one would end in a stray SIGTRAP.
+	if (!user_mode(regs) || di->bps_disabled)
+		return;
+
+	// toggle_bp_registers(AARCH64_DBG_REG_BCR, DBG_ACTIVE_EL0, 0)
+	di->bps_disabled = 1;
+	n = brps_here();
+	for (i = 0; i < n; i++) {
+		u64 ctrl = bcr_read(i);
+		if ((ctrl & BCR_E) && (ctrl & BCR_PMC_MASK) == BCR_PMC_EL0)
+			bcr_write(i, ctrl & ~BCR_E);
 	}
-	return len;
+
+	// A pending watchpoint step re-enables breakpoints too when it completes.
+	if (di->wps_disabled)
+		return;
+
+	if (test_thread_flag(TIF_SINGLESTEP)) {
+		di->suspended_step = 1;              // someone else is stepping already
+	} else {
+		set_thread_flag(TIF_SINGLESTEP);     // user_enable_single_step(current)
+		regs->pstate |= DBG_SPSR_SS;
+	}
 }
 
 // ---- the breakpoint handler (atomic context) ------------------------------
 // struct asn1_string_st { int length; int type; unsigned char *data; long flags; }
 struct asn1_string_peek { int length; int type; unsigned long data; };
 
-static bool cmdline_is_target(void)
-{
-	struct mm_struct *mm = current->mm;
-	char buf[sizeof(TARGET_PKG)];
-	unsigned long start;
-	if (!mm) return false;
-	start = READ_ONCE(mm->arg_start);
-	if (!start) return false;
-	if (copy_from_user_nofault(buf, (void __user *)start, sizeof(buf)))
-		return false;
-	buf[sizeof(buf) - 1] = '\0';
-	return strcmp(buf, TARGET_PKG) == 0;
-}
+#define PATCH_MAX 512   // the provisioning map is ~20-200 bytes
 
-static void rkpvb_bp_handler(struct perf_event *bp,
-			     struct perf_sample_data *data,
-			     struct pt_regs *regs)
+static void rkpvb_patch_hit(struct pt_regs *regs)
 {
 	struct asn1_string_peek st;
 	unsigned long obj;
-	unsigned char kbuf[256];
+	unsigned char kbuf[PATCH_MAX];
 	int newlen;
 	bool did_edit;
-	char state = tgid_state(current->tgid);
+	pid_t tgid = current->tgid;
+	u64 born = proc_born(current);
+	char state = tgid_state(tgid, born);
 
-	if (state == 0 || state == 'N')
-		return;
-	if (state == 'U') {                          // confirm the package once
-		bool ok = cmdline_is_target();
-		set_tgid_state(current->tgid, ok ? 'Y' : 'N');
-		if (!ok) {
-			dlog("rejected non-Duck pid=%d\n", current->tgid);
+	if (!state)
+		return;                              // not a process we track
+	if (state != 'Y') {                      // not confirmed yet: check argv[0]
+		if (!cmdline_is_target())
 			return;
-		}
+		set_tgid_state(tgid, born, 'Y');
+		dlog("confirmed Duck pid=%d\n", tgid);
 	}
 
-	obj = regs->regs[0];                         // x0 = ASN1_STRING*
+	obj = regs->regs[0];                     // x0 = ASN1_STRING*
 	if (!obj || copy_from_user_nofault(&st, (void __user *)obj, sizeof(st)))
 		return;
 	if (st.length <= 0 || st.length > (int)sizeof(kbuf) || !st.data)
@@ -329,13 +396,22 @@ static void rkpvb_bp_handler(struct perf_event *bp,
 
 	if (copy_to_user_nofault((void __user *)st.data, kbuf, newlen))
 		return;
-	if (newlen != st.length) {                   // tell conscrypt the new size
+	if (newlen != st.length) {               // tell conscrypt the new size
 		int nl = newlen;
-		copy_to_user_nofault((void __user *)obj, &nl, sizeof(nl));
+		if (copy_to_user_nofault((void __user *)obj, &nl, sizeof(nl)))
+			dlog("could not shrink the length at 0x%lx\n", obj);
 	}
 }
 
-// ---- arming / freeing (process / workqueue context: mutex OK) -------------
+static void rkpvb_bp_handler(struct perf_event *bp,
+			     struct perf_sample_data *data,
+			     struct pt_regs *regs)
+{
+	rkpvb_patch_hit(regs);                   // never changes control flow
+	rkpvb_step_over(regs);                   // always: move the thread on
+}
+
+// ---- arming / freeing (process context: mutex OK) -------------------------
 struct armed {
 	struct list_head node;
 	struct perf_event *bp;
@@ -344,7 +420,10 @@ struct armed {
 
 static LIST_HEAD(armed_list);
 static DEFINE_MUTEX(armed_lock);
-static bool shutting_down;
+
+// task_works queued by the kprobes and not yet run. Their callback is module
+// code, so exit waits for this to reach zero before the module can go.
+static atomic_t pending_tw = ATOMIC_INIT(0);
 
 static void arm_free_locked(struct armed *a)   // armed_lock held
 {
@@ -364,19 +443,31 @@ static void reap_dead(void)                     // armed_lock held
 			arm_free_locked(a);
 }
 
+static bool armed_locked(struct task_struct *task)   // armed_lock held
+{
+	struct armed *it;
+	list_for_each_entry(it, &armed_list, node)
+		if (it->task == task)
+			return true;
+	return false;
+}
+
 static void arm_task(struct task_struct *task)
 {
 	struct perf_event_attr attr;
-	struct armed *a, *it;
+	struct armed *a;
 	struct perf_event *bp;
+	bool keep = false;
 
-	if (shutting_down || !bp_addr)
+	if (READ_ONCE(shutting_down) || !bp_addr)
 		return;
 
 	mutex_lock(&armed_lock);
 	reap_dead();
-	list_for_each_entry(it, &armed_list, node)
-		if (it->task == task) { mutex_unlock(&armed_lock); return; }
+	if (armed_locked(task)) {
+		mutex_unlock(&armed_lock);
+		return;
+	}
 	mutex_unlock(&armed_lock);
 
 	a = kzalloc(sizeof(*a), GFP_KERNEL);
@@ -394,46 +485,62 @@ static void arm_task(struct task_struct *task)
 		kfree(a);
 		return;
 	}
-
 	get_task_struct(task);
 	a->bp = bp;
 	a->task = task;
 
+	// Re-check under the lock: the hot-load scan and a thread's own task_work
+	// can race to arm the same thread, and two slots on one address must never
+	// both be live; exit may also have started meanwhile.
 	mutex_lock(&armed_lock);
-	list_add(&a->node, &armed_list);
+	if (!READ_ONCE(shutting_down) && !armed_locked(task)) {
+		list_add(&a->node, &armed_list);
+		keep = true;
+	}
 	mutex_unlock(&armed_lock);
+
+	if (!keep) {
+		unregister_hw_breakpoint(bp);
+		put_task_struct(task);
+		kfree(a);
+		return;
+	}
 	dlog("armed tid=%d\n", task->pid);
 }
 
 // task_work body: a tracked thread self-arms just before returning to user.
 static void arm_tw(struct callback_head *head)
 {
-	arm_task(current);
+	if (!(current->flags & PF_EXITING))
+		arm_task(current);
 	kfree(head);
+	atomic_dec(&pending_tw);                // last touch; exit waits for zero
 }
 
 static void queue_arm(struct task_struct *task)
 {
 	struct callback_head *tw;
-	if (shutting_down)
+	if (READ_ONCE(shutting_down))
 		return;
 	tw = kzalloc(sizeof(*tw), GFP_ATOMIC);
 	if (!tw)
 		return;
 	init_task_work(tw, arm_tw);
-	if (task_work_add(task, tw, TWA_RESUME))
-		kfree(tw);              // task is dying; nothing to do
+	atomic_inc(&pending_tw);
+	if (task_work_add(task, tw, TWA_RESUME)) {   // task is dying; nothing to do
+		atomic_dec(&pending_tw);
+		kfree(tw);
+	}
 }
 
 // ---- kprobes (atomic context) ---------------------------------------------
 static int kp_commit_creds(struct kprobe *p, struct pt_regs *regs)
 {
 	struct cred *new = (struct cred *)regs->regs[0];
-	if (!new || shutting_down)
+	if (!new || READ_ONCE(shutting_down))
 		return 0;
 	if (appid_is_duck(new->uid)) {
-		if (!tgid_state(current->tgid))
-			set_tgid_state(current->tgid, 'U');
+		set_tgid_state(current->tgid, proc_born(current), 'U');
 		queue_arm(current);
 	}
 	return 0;
@@ -442,39 +549,42 @@ static int kp_commit_creds(struct kprobe *p, struct pt_regs *regs)
 static int kp_wake_new(struct kprobe *p, struct pt_regs *regs)
 {
 	struct task_struct *t = (struct task_struct *)regs->regs[0];
-	char s;
-	if (!t || shutting_down)
+	if (!t || READ_ONCE(shutting_down))
 		return 0;
-	s = tgid_state(t->tgid);
-	if (s == 'U' || s == 'Y')
+	if (t->tgid == t->pid)                  // a new process, not a thread: skip
+		return 0;
+	if (tgid_state(t->tgid, proc_born(t)))
 		queue_arm(t);
 	return 0;
 }
 
 static struct kprobe kp_cc = { .symbol_name = "commit_creds" };
 static struct kprobe kp_wn = { .symbol_name = "wake_up_new_task" };
+static bool kp_cc_on, kp_wn_on;
 
 // ---- hot-load scan: Duck may already be running when we insmod -------------
-#define SCAN_MAX_THREADS 64
+#define SCAN_MAX_THREADS 512
 static void scan_running(void)
 {
-	struct task_struct *g, *t, *leader = NULL;
-	struct task_struct *threads[SCAN_MAX_THREADS];
-	pid_t leader_tgid = 0;
-	int n = 0, i;
+	struct task_struct *g, *t, **threads;
+	int n = 0, procs = 0, i;
 
-	// Find Duck's leader and snapshot its threads under one rcu section, taking
-	// a ref on each, then arm outside rcu (register_user_hw_breakpoint sleeps).
+	threads = kcalloc(SCAN_MAX_THREADS, sizeof(*threads), GFP_KERNEL);
+	if (!threads)
+		return;
+
+	// Track every live process with Duck's appid (main process, its helper
+	// processes, its app zygote) and snapshot their threads under one rcu
+	// section, taking a ref on each; arm outside rcu, since
+	// register_user_hw_breakpoint sleeps. argv[0] still decides, per hit,
+	// which of them may ever be patched.
 	rcu_read_lock();
 	for_each_process(g) {
-		if (appid_is_duck(task_uid(g))) {
-			leader = g;
-			break;
-		}
-	}
-	if (leader) {
-		leader_tgid = leader->tgid;
-		for_each_thread(leader, t) {
+		if (!appid_is_duck(task_uid(g)))
+			continue;
+		set_tgid_state(g->tgid, proc_born(g), 'U');
+		procs++;
+		for_each_thread(g, t) {
 			if (n >= SCAN_MAX_THREADS)
 				break;
 			get_task_struct(t);
@@ -483,18 +593,45 @@ static void scan_running(void)
 	}
 	rcu_read_unlock();
 
-	if (!n)
-		return;
-
-	set_tgid_state(leader_tgid, 'U');
 	for (i = 0; i < n; i++) {
 		arm_task(threads[i]);
 		put_task_struct(threads[i]);
 	}
-	dlog("hot-load: armed %d thread(s) of existing Duck\n", n);
+	kfree(threads);
+	if (n)
+		dlog("hot-load: armed %d thread(s) in %d Duck process(es)\n", n, procs);
 }
 
 // ---------------------------------------------------------------------------
+static void rkpvb_teardown(void)
+{
+	struct armed *a, *tmp;
+	int i;
+
+	WRITE_ONCE(shutting_down, true);
+	if (kp_cc_on)
+		unregister_kprobe(&kp_cc);           // waits for running pre-handlers
+	if (kp_wn_on)
+		unregister_kprobe(&kp_wn);
+	kp_cc_on = kp_wn_on = false;
+
+	// A queued self-arm runs module code when its thread next returns to user
+	// space - normally within microseconds of being queued. Wait for all of
+	// them before the module text can go away.
+	for (i = 0; atomic_read(&pending_tw) > 0 && i < 500; i++)
+		msleep(10);
+	if (atomic_read(&pending_tw) > 0)
+		pr_warn(RKPVB_TAG "%d arm request(s) still queued at unload\n",
+			atomic_read(&pending_tw));
+	synchronize_rcu();
+	msleep(20);                              // let the last arm_tw return
+
+	mutex_lock(&armed_lock);
+	list_for_each_entry_safe(a, tmp, &armed_list, node)
+		arm_free_locked(a);
+	mutex_unlock(&armed_lock);
+}
+
 static int __init rkpvb_init(void)
 {
 	int ret;
@@ -512,35 +649,29 @@ static int __init rkpvb_init(void)
 	kp_wn.pre_handler = kp_wake_new;
 
 	ret = register_kprobe(&kp_cc);
-	if (ret) { pr_err(RKPVB_TAG "kprobe commit_creds: %d\n", ret); return ret; }
+	if (ret) {
+		pr_err(RKPVB_TAG "kprobe commit_creds: %d\n", ret);
+		return ret;
+	}
+	kp_cc_on = true;
 	ret = register_kprobe(&kp_wn);
-	if (ret) { pr_err(RKPVB_TAG "kprobe wake_up_new_task: %d\n", ret); goto e1; }
+	if (ret) {
+		pr_err(RKPVB_TAG "kprobe wake_up_new_task: %d\n", ret);
+		rkpvb_teardown();
+		return ret;
+	}
+	kp_wn_on = true;
 
 	scan_running();
 
 	pr_info(RKPVB_TAG "loaded; bp_addr=0x%lx duck_uid=%d (Duck-only)\n",
 		bp_addr, duck_uid);
 	return 0;
-
-e1:	unregister_kprobe(&kp_cc);
-	return ret;
 }
 
 static void __exit rkpvb_exit(void)
 {
-	struct armed *a, *tmp;
-
-	shutting_down = true;
-	unregister_kprobe(&kp_cc);
-	unregister_kprobe(&kp_wn);
-
-	// task_works scheduled from the kprobes run at return-to-user; by the time
-	// rmmod's syscall returns they have drained. New ones are refused above.
-	mutex_lock(&armed_lock);
-	list_for_each_entry_safe(a, tmp, &armed_list, node)
-		arm_free_locked(a);
-	mutex_unlock(&armed_lock);
-
+	rkpvb_teardown();
 	pr_info(RKPVB_TAG "unloaded\n");
 }
 

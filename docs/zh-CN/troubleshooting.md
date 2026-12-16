@@ -69,10 +69,27 @@ WebUI 中的每个错误都有一个代码。错误提示会在末尾显示它�
 
 使用方法：
 - **先构建。** 内核对象按 GKI KMI 在 CI（GitHub Actions）中构建。请刷入包含适配你设备 KMI 对象的构建；若没有，卡片会显示 *没有适配此设备的内核对象*。
-- **立即加载** 运行一次加载器（手机须已开机——断点地址读取自运行中的 `zygote64`）。**卸载** 移除它。两者都是热操作，无需重启。
-- **每次开机加载** 默认关闭。请仅在手动“加载”成功后开启，以免有问题的对象导致手机 bootloop——除非你主动开启，否则重启后对象总是处于未加载状态。
+- **立即加载** 运行一次加载器（手机须已开机——断点地址读取自运行中的 `zygote64`）。**卸载** 移除它。两者都是热操作，无需重启。Duck 可以已经在运行：它正在运行的线程会立即被设置断点，之后启动的每个线程也会在运行前被设置。
+- **每次开机加载** 默认关闭。请仅在手动“加载”成功后开启。开机加载会在开机完成几秒后于后台运行；它从 `/data/system/packages.list` 读取 Duck 的 uid，因此在首次解锁前的锁屏界面也能工作，并会在 Duck 的 uid 或 zygote 尚不可读时重试约一分钟。卡片上的 **上次开机** 显示其结果。若某次开机在加载对象时（或之后 15 秒内）崩溃，下次开机不会再次尝试：它会关闭 *每次开机加载* 并在该处显示 *已跳过*，因此有问题的对象不会导致手机 bootloop。待手动“加载”再次成功后再重新开启。
 
-在 shell 中也可以做同样的事：`su -c 'sh /data/adb/modules/rkp_mfr_auto/rkpvb_lkm.sh load'`（还有 `status` / `unload`）。
+各行含义：
+
+| 显示 | `RKPVB_STATE` / `RKPVB_BOOT` | 含义 |
+|---|---|---|
+| 已加载 | `loaded`、`loaded-insmod` | 已生效。`insmod` 表示随附的 lkmloader 失败，改用普通 `insmod` 成功。 |
+| 未加载 | `off` | 未加载（开机后从未加载、已卸载，或未开启开机加载）。 |
+| 未安装 Duck Detector | `no-duck` | 在 `packages.list` 和其数据目录中都未找到 Duck 的 uid。 |
+| 无法识别此内核的 KMI | `no-kmi` | `uname -r` 中没有 `androidNN-X.Y` 部分（不是 GKI 内核）。 |
+| 没有适配此设备的内核对象 | `no-ko` | 此构建中没有适配你 KMI 的对象。 |
+| 无法读取断点地址 | `no-va` | 未找到 zygote，或其 conscrypt `libcrypto.so`/`libjavacrypto.so` 未导出 `i2d_ASN1_OCTET_STRING`。 |
+| 加载失败 | `load-failed` | 内核拒绝了该对象；请查看 `dmesg \| grep rkpvb`。 |
+| 仍在加载 | `pending` | 开机加载仍在重试。 |
+| 已跳过 | `boot-guard` | 上次开机在加载时崩溃；已关闭开机加载。 |
+| 尚未尝试 | `none` | 已开启开机加载，但开启后尚未运行过；请重启。 |
+
+断点仅作用于 EL0，且只设置在 Duck 的线程上；每次命中时，内核对象修补该值（仅在 Duck 主进程中），然后以内核处理自身断点的同样方式让线程越过断点，因此 Duck 照常运行。`debug=1`（`rkpvb_lkm.sh load 1`）会把设置断点和每次修补记录到带 `rkpvb:` 前缀的 `dmesg` 中。
+
+在 shell 中也可以做同样的事：`su -c 'sh /data/adb/modules/rkp_mfr_auto/rkpvb_lkm.sh load'`（还有 `status` / `unload`；`load 1` 输出详细 `dmesg`）。
 
 ## 更新（UPD）
 

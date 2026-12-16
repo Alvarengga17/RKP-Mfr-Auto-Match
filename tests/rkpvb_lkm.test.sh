@@ -32,6 +32,55 @@ want_uid=$(stat -c '%u' "$T/duck")
 out=$(RKPVB_TEST_PKGDIR="$T/duck" sh "$SH" status 2>&1)
 has "status reports the resolved uid" "$out" "RKPVB_UID=$want_uid"
 
+# --- uid from packages.list, which (unlike /data/data) is readable before the first unlock after boot ----------------
+# A look-alike package listed first must not match; the list wins over the data dir; a bad uid field falls back.
+printf '%s\n' "$PKG.fake 10999 0 /data/user/0/$PKG.fake default:targetSdkVersion=36 3003" \
+  "$PKG 10345 0 /data/user/0/$PKG default:targetSdkVersion=36 3003" > "$T/packages.list"
+out=$(RKPVB_TEST_PKGDIR="$T/absent" RKPVB_TEST_PKGLIST="$T/packages.list" sh "$SH" status 2>&1)
+has "uid read from packages.list" "$out" "RKPVB_UID=10345"
+out=$(RKPVB_TEST_PKGDIR="$T/duck" RKPVB_TEST_PKGLIST="$T/packages.list" sh "$SH" status 2>&1)
+has "packages.list wins over the data dir" "$out" "RKPVB_UID=10345"
+printf '%s\n' "$PKG x 0 /data/user/0/$PKG" > "$T/bad.list"
+out=$(RKPVB_TEST_PKGDIR="$T/duck" RKPVB_TEST_PKGLIST="$T/bad.list" sh "$SH" status 2>&1)
+has "a bad uid field falls back to the data dir" "$out" "RKPVB_UID=$want_uid"
+printf '%s\n' "$PKG.fake 10999 0 /data/user/0/$PKG.fake" > "$T/other.list"
+out=$(RKPVB_TEST_PKGDIR="$T/absent" RKPVB_TEST_PKGLIST="$T/other.list" sh "$SH" load 2>&1)
+check "only a look-alike listed -> no-duck" "$out" "RKPVB_STATE=no-duck"
+# boot resolves the uid without the credential-encrypted /data/data
+if grep -q '/data/system/packages.list' "$SH" && grep -q '/data/user_de/0/' "$SH"; then
+  echo "ok   uid lookup uses storage readable before unlock"
+else
+  echo "FAIL uid lookup must not depend on /data/data alone"; fail=1
+fi
+
+# --- load at boot: result file, retries, bootloop guard ------------------------
+A="$T/adb"; mkdir -p "$A"
+touch "$A/rkp_mfr_auto.vb_lkm_auto"
+out=$(RKPVB_TEST_ADB="$A" RKPVB_TEST_PKGDIR="$T/absent" RKPVB_BOOT_TRIES=2 RKPVB_RETRY_SECS=0 sh "$SH" boot 2>&1)
+check "boot without Duck gives up after its retries" "$out" "RKPVB_STATE=no-duck"
+check "boot records its result" "$(cat "$A/rkp_mfr_auto.vb_lkm_boot")" "no-duck"
+[ ! -f "$A/rkp_mfr_auto.vb_lkm_guard" ] && echo "ok   no guard left after a load that never ran" || { echo "FAIL guard left behind"; fail=1; }
+out=$(RKPVB_TEST_ADB="$A" RKPVB_TEST_PKGDIR="$T/absent" sh "$SH" status 2>&1)
+has "status reports load at boot on" "$out" "RKPVB_AUTO=1"
+has "status reports the last boot result" "$out" "RKPVB_BOOT=no-duck"
+out=$(RKPVB_TEST=1 RKPVB_TEST_ADB="$A" sh "$SH" boot 2>&1)
+check "boot in test mode is final at once" "$out" "RKPVB_STATE=test-skip"
+touch "$A/rkp_mfr_auto.vb_lkm_guard"
+out=$(RKPVB_TEST=1 RKPVB_TEST_ADB="$A" sh "$SH" boot 2>&1)
+check "guard from a boot that died while loading -> skip" "$out" "RKPVB_STATE=boot-guard"
+check "the guard turns load at boot off" "$([ -f "$A/rkp_mfr_auto.vb_lkm_auto" ] && echo on || echo off)" "off"
+check "the guard is cleared for the next boot" "$([ -f "$A/rkp_mfr_auto.vb_lkm_guard" ] && echo left || echo gone)" "gone"
+check "the guard's reason is kept for the WebUI" "$(cat "$A/rkp_mfr_auto.vb_lkm_boot")" "boot-guard"
+has "status after the guard: load at boot off" "$(RKPVB_TEST=1 RKPVB_TEST_ADB="$A" sh "$SH" status 2>&1)" "RKPVB_AUTO=0"
+if grep -q 'rkpvb_lkm.sh" boot .*&' module/service.sh; then
+  echo "ok   service.sh runs the boot mode in the background"
+else
+  echo "FAIL service.sh must run rkpvb_lkm.sh boot in the background"; fail=1
+fi
+for f in vb_lkm_auto vb_lkm_boot vb_lkm_guard; do
+  grep -q "/data/adb/rkp_mfr_auto.$f" module/uninstall.sh && echo "ok   uninstall removes $f" || { echo "FAIL uninstall must remove $f"; fail=1; }
+done
+
 # --- with Duck present but no GKI KMI (host has no android-* uname) -----------
 out=$(RKPVB_TEST_PKGDIR="$T/duck" sh "$SH" load 2>&1)
 check "Duck present, no KMI -> no-kmi" "$out" "RKPVB_STATE=no-kmi"
@@ -54,6 +103,23 @@ if grep -qE 'module_param\([^,]*(pkg|package|app|target)' lkm/kernel/rkpvb.c; th
   echo "FAIL kernel must not expose a package/app module_param"; fail=1
 else
   echo "ok   kernel exposes no package/app module_param"
+fi
+
+# 2b. argv[0] must equal the package exactly: the NUL right after the name is checked, so Duck's own
+#     "com.eltavine.duckdetector:ksu_timing" helpers and look-alike packages do not pass
+if grep -q "buf\[sizeof(buf) - 1\] == '\\\\0'" lkm/kernel/rkpvb.c; then
+  echo "ok   kernel compares argv[0] exactly, terminator included"
+else
+  echo "FAIL kernel argv[0] check must include the terminating NUL"; fail=1
+fi
+
+# 2c. arm64 does not step a thread past a breakpoint whose perf handler is not perf's default: every hit must go
+#     through rkpvb_step_over, or the hooked Duck thread re-hits i2d_ASN1_OCTET_STRING forever (the TEE scan "crash")
+handler=$(awk '/^static void rkpvb_bp_handler\(/,/^}/' lkm/kernel/rkpvb.c)
+if printf '%s' "$handler" | grep -q 'rkpvb_step_over(regs);' && ! printf '%s' "$handler" | grep -q 'return'; then
+  echo "ok   breakpoint handler always steps past the hit"
+else
+  echo "FAIL breakpoint handler must call rkpvb_step_over on every hit"; fail=1
 fi
 
 # 3. the same package string is used in all three places (no drift)

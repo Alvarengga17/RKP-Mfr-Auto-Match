@@ -69,10 +69,27 @@ Opens: [the provisioning information extension](https://source.android.com/docs/
 
 How to use it:
 - **Build first.** The kernel object is built per GKI KMI in CI (GitHub Actions). Flash a build that includes the object for your device's KMI; if there is none, the card shows *no kernel object for this device*.
-- **Load now** runs the loader once (the phone must be booted — the breakpoint address is read from a running `zygote64`). **Unload** removes it. Both are hot; no reboot.
-- **Load at every boot** is off by default. Turn it on only after a manual Load has worked, so a faulty object can never bootloop the phone — a reboot always comes up with the object not loaded unless you opted in.
+- **Load now** runs the loader once (the phone must be booted — the breakpoint address is read from a running `zygote64`). **Unload** removes it. Both are hot; no reboot. Duck may already be open: its running threads are armed at once, and every thread it starts later is armed before it runs.
+- **Load at every boot** is off by default. Turn it on only after a manual Load has worked. The boot load runs in the background a few seconds after boot completes; it reads Duck's uid from `/data/system/packages.list`, so it works at the lock screen before your first unlock, and it retries for about a minute while Duck's uid or the zygote cannot be read yet. **At last boot** on the card shows how it went. If a boot dies while loading the object (or within 15 s after), the next boot does not try again: it switches *Load at every boot* off and shows *skipped* there, so a faulty object cannot bootloop the phone. Turn it back on once a manual Load works again.
 
-From a shell you can do the same: `su -c 'sh /data/adb/modules/rkp_mfr_auto/rkpvb_lkm.sh load'` (also `status` / `unload`).
+What the rows say:
+
+| Shown | `RKPVB_STATE` / `RKPVB_BOOT` | Meaning |
+|---|---|---|
+| loaded | `loaded`, `loaded-insmod` | Active. `insmod` means the bundled lkmloader failed and plain `insmod` worked. |
+| not loaded | `off` | Not loaded (never loaded since boot, unloaded, or load at boot is off). |
+| Duck Detector is not installed | `no-duck` | Duck's uid was found neither in `packages.list` nor in its data folders. |
+| could not detect this kernel's KMI | `no-kmi` | `uname -r` has no `androidNN-X.Y` part (not a GKI kernel). |
+| no kernel object for this device | `no-ko` | This build has no object for your KMI. |
+| could not read the breakpoint address | `no-va` | The zygote was not found, or `i2d_ASN1_OCTET_STRING` is not exported by its conscrypt `libcrypto.so`/`libjavacrypto.so`. |
+| load failed | `load-failed` | The kernel refused the object; see `dmesg \| grep rkpvb`. |
+| still loading | `pending` | The boot load is still retrying. |
+| skipped | `boot-guard` | The previous boot died while loading it; load at boot was turned off. |
+| not tried yet | `none` | Load at boot is on but has not run since it was turned on; reboot. |
+
+The breakpoint is EL0-only and set on Duck's threads alone; on every hit the kernel object patches the value (in Duck's main process only) and then steps the thread past the breakpoint the same way the kernel does for its own breakpoints, so Duck runs on normally. `debug=1` (`rkpvb_lkm.sh load 1`) logs arming and each patch to `dmesg` with the `rkpvb:` prefix.
+
+From a shell you can do the same: `su -c 'sh /data/adb/modules/rkp_mfr_auto/rkpvb_lkm.sh load'` (also `status` / `unload`; `load 1` for verbose `dmesg`).
 
 ## Updates (UPD)
 
