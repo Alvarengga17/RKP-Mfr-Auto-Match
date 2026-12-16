@@ -9,7 +9,7 @@ Still stuck? Turn on the debug log (Settings > Debug Logging), reboot, do what w
 | Codes | Area |
 | --- | --- |
 | [App stopped working after a change](#app-broke) | A banking app crashes, or RCS stops — a reinstall fixes it |
-| [RKP-01 to RKP-06](#rkp-01) | Status banner on Home |
+| [RKP-01 to RKP-07](#rkp-01) | Status banner and Keybox card on Home |
 | [UPD-01 to UPD-09](#upd-01) | Updating this module (Settings > Updates) |
 | [ADD-01 to ADD-08](#add-01) | Installing the Oh My Keymint WebUI addon (Home > Recommended modules) |
 | [SET-01 to SET-06](#set-01) | Saving settings, the app list, Hot Apply and backups |
@@ -31,7 +31,7 @@ Still stuck? Turn on the debug log (Settings > Debug Logging), reboot, do what w
 - In Oh My Keymint, keep banking, payment and Messages apps out of the **Targets** scope — each toggle there force-stops the app, clears its cache and restarts KeyMint, which is the churn that breaks them.
 - In RKP-Mfr-Auto-Match, don't add these apps to the spoof list, and avoid needless keybox or manufacturer changes.
 
-## Status banner (RKP)
+## Status banner and Keybox card (RKP)
 
 ### RKP-01
 **Could not read the module status.** The WebUI asks the module's script for its status and got no answer. Open the WebUI from your root manager (KernelSU, APatch or Magisk with a WebUI app), not from a normal browser. If it already is, the module files may be damaged: flash the latest zip again and reboot.
@@ -58,6 +58,11 @@ Opens: [Remote Key Provisioning](https://source.android.com/docs/core/ota/modula
 **This module is not needed (no `map[3]` manufacturer).** Not an error. Your keybox is an RKP keybox, but it has no `map[3]` manufacturer field, so there is nothing to match and nothing is changed.
 
 Opens: [Remote Key Provisioning](https://source.android.com/docs/core/ota/modular-system/remote-key-provisioning) (Android Open Source Project).
+
+### RKP-07
+**The keybox's RKP certificate records a boot state other than green (`map[8]`).** Not an error of this module, and nothing it can change. The RKP provisioning extension (`1.3.6.1.4.1.11129.2.1.30`) can carry key 8, `vb_state`: the Verified Boot state KeyMint reported when the key was provisioned (`green`, `yellow`, `orange` or `red`; `orange` means an unlocked bootloader). Google's RKP server signs that value into the certificate together with the manufacturer of `map[3]`. Duck Detector reads it only after the chain verifies against Google's root (signatures, issuance roles, revocation), and since its update of 16 December 2026 it raises the review warning **RKP verified boot** for anything but `green`. Changing the value would break that signature, so no module, this one included, can spoof it: the warning goes away only with a keybox whose RKP certificate records `green`, or one from before the field existed (no `map[8]`). The Keybox card on Home shows the value as **RKP map[8] boot state**. It is the state at provisioning, not the phone's current boot state, which other checks look at separately.
+
+Opens: [the provisioning information extension](https://source.android.com/docs/security/features/keystore/attestation#provisioninginfo_extension_schema) (Android Open Source Project).
 
 ## Updates (UPD)
 

@@ -535,6 +535,9 @@ parse_keybox() {
           if (int(ib / 32) != 5) continue
           pairs = read_uint(ib % 32)
           if (pairs < 0) continue
+          # map[3] is the manufacturer; map[8] (optional) the Verified Boot state KeyMint reported when this key was
+          # provisioned, as signed by the RKP server ("green", "yellow", "orange", "red"). Both are read in one pass.
+          mfr = ""; vb = ""
           for (p = 0; p < pairs; p++) {
             if (pos > total) break
             kib = b[pos++]
@@ -542,19 +545,20 @@ parse_keybox() {
             kai = kib % 32
             if (kmt == 0) {
               key = read_uint(kai)
-              if (key == 3) {
+              if (key == 3 || key == 8) {
                 if (pos > total) break
                 vib = b[pos++]
                 if (int(vib / 32) == 3) {
                   vlen = read_uint(vib % 32)
-                  if (vlen > 0 && pos + vlen - 1 <= total) {
-                    out = ""
-                    for (c = 0; c < vlen; c++) out = out sprintf("%c", b[pos + c])
-                    print "RKP:" out
-                    exit 0
-                  }
+                  if (vlen < 0 || pos + vlen - 1 > total) break
+                  out = ""
+                  for (c = 0; c < vlen; c++) out = out sprintf("%c", b[pos + c])
+                  pos += vlen
+                  if (key == 3) mfr = out; else vb = out
+                } else {
+                  pos--
+                  if (!skip_cbor()) break
                 }
-                break
               } else {
                 if (!skip_cbor()) break
               }
@@ -563,6 +567,11 @@ parse_keybox() {
               if (!skip_cbor()) break
               if (!skip_cbor()) break
             }
+          }
+          if (mfr != "") {
+            print "RKP:" mfr
+            if (vb != "") print "VB:" vb
+            exit 0
           }
         }
         if (found_rkp) print "RKP:"
@@ -608,6 +617,7 @@ KB=""
 KB_OWNER=""
 IS_RKP=0
 MFR=""
+RKP_VB=""      # map[8] of the chosen keybox: the boot state its RKP certificate was provisioned with (Duck Detector reads it)
 CHOSEN=0
 RKP_MFRS=""
 WARNINGS=""
@@ -884,17 +894,21 @@ try_keybox() {
   out=$(parse_keybox "$f")
   case "$out" in
     RKP:*)
-      m="${out#RKP:}"
-      m=$(printf '%s' "$m" | tr -d '\r\n\t' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+      # first line RKP:<map[3]>, then VB:<map[8]> when the certificate has one
+      m=$(printf '%s\n' "$out" | sed -n '1s/^RKP://p' | tr -d '\r\n\t' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+      vb=$(printf '%s\n' "$out" | sed -n 's/^VB://p' | head -n 1 | tr -d '\r\n\t' | tr 'A-Z' 'a-z')
+      case "$vb" in ''|*[!a-z]*) vb="" ;; esac
+      [ "${#vb}" -le 16 ] || vb=""
       if [ -n "$m" ] && ! valid_mfr "$m"; then
         warn bad_mfr
         dlog "keybox: rejected unsafe map[3] value in $f"
         m=""
       fi
       [ -n "$m" ] && add_mfr_variant "$m" "$f"
+      [ -n "$m" ] && [ -n "$vb" ] && dlog "keybox: RKP map[8] vb_state=$vb from $f"
       if [ "$choose" = "1" ] && [ "$CHOSEN" = "0" ]; then
         if [ -n "$m" ]; then
-          KB="$f"; KB_OWNER="$owner"; MFR="$m"; IS_RKP=1; CHOSEN=1
+          KB="$f"; KB_OWNER="$owner"; MFR="$m"; IS_RKP=1; CHOSEN=1; RKP_VB="$vb"
         elif [ -z "$KB" ]; then
           KB="$f"; KB_OWNER="$owner"; IS_RKP=1
         fi
@@ -1255,6 +1269,7 @@ emit_diag_log() {
     echo "KEYBOX_PATH=${KB:-none}"
     echo "IS_RKP=$IS_RKP"
     echo "RKP_MFR=${MFR:-none}"
+    echo "RKP_VB=${RKP_VB:-none}"
     echo "ATTEST_MFR=${ATTEST_MFR:-none}"
     echo "RKP_MFRS=${RKP_MFRS:-none}"
     echo "WARNINGS=${WARNINGS:-none}"
@@ -1452,7 +1467,7 @@ if [ "$1" = "--issue-info" ]; then
   echo "KEYSTORE_MODULE=${KB_OWNER:-${KS_PRIMARY:-none}}"
   echo "KEYSTORE_MODULES=${KS_MODULES:-none}"
   echo "KEYBOX_PATH=${KB:-none}"
-  echo "IS_RKP=$IS_RKP RKP_MFR=${MFR:-none} ATTEST_MFR=${ATTEST_MFR:-none} RKP_MFRS=${RKP_MFRS:-none}"
+  echo "IS_RKP=$IS_RKP RKP_MFR=${MFR:-none} RKP_VB=${RKP_VB:-none} ATTEST_MFR=${ATTEST_MFR:-none} RKP_MFRS=${RKP_MFRS:-none}"
   echo "WARNINGS=${WARNINGS:-none}"
   echo "REAL_MFR=$(head -n 1 "$REAL_MFR_FILE" 2>/dev/null)"
   echo "CUR_MFR=$(getprop ro.product.manufacturer 2>/dev/null)"
@@ -1885,6 +1900,7 @@ if [ "$1" = "--keybox" ]; then
   echo "KEYBOX_OWNER=$KB_OWNER"
   echo "IS_RKP=$IS_RKP"
   echo "RKP_MFR=$MFR"
+  echo "RKP_VB=$RKP_VB"
   echo "ATTEST_MFR=$ATTEST_MFR"
   echo "RKP_MFRS=$RKP_MFRS"
   echo "WARNINGS=$WARNINGS"
@@ -1926,6 +1942,7 @@ if [ "$1" = "--status" ]; then
   echo "KEYBOX_PATH=$KB"
   echo "IS_RKP=$IS_RKP"
   echo "RKP_MFR=$MFR"
+  echo "RKP_VB=$RKP_VB"
   echo "ATTEST_MFR=$ATTEST_MFR"
   echo "RKP_ABI=$RKP_ABI"
   echo "RKP_CAPS=$RKP_CAPS"

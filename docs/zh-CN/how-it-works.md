@@ -19,3 +19,5 @@
 使用 **Oh My Keymint** 时，认证 ID 属性（`ro.product.manufacturer_for_attestation`）会对齐 OMK `config.toml [device] manufacturer`，而不是 keybox 的 `map[3]`。OMK 会用该文件校验 keystore2 请求的认证 ID；如果发送 keybox 厂商，密钥生成会以 `CANNOT_ATTEST_IDS` 失败，Play Integrity 掉到 BASIC。全局 `ro.product.manufacturer` 仍然跟随 `map[3]`，两者不一致时 WebUI 会同时显示并给出说明。
 
 如果密钥库不是 RKP（没有 `map[3]`），或手机已经匹配，则不会修改任何内容。
+
+同一次解析还会读取 `map[8]`，即密钥库 RKP 证书配置时记录的验证启动状态，并显示在密钥库卡片上。它只显示、不伪装：该值由 Google 的 RKP 服务器签入证书，因此记录为 `orange` 的密钥库无论手机上运行什么，都会保留 Duck Detector 的 **RKP verified boot** 警告（[RKP-07](troubleshooting.md#rkp-07)）。

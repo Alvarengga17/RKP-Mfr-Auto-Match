@@ -9,7 +9,7 @@ WebUI 中的每个错误都有一个代码。错误提示会在末尾显示它�
 | 代码 | 范围 |
 | --- | --- |
 | [应用在更改后无法使用](#app-broke) | 银行应用崩溃或 RCS 失效——重装即可修复 |
-| [RKP-01 至 RKP-06](#rkp-01) | 首页状态横幅 |
+| [RKP-01 至 RKP-07](#rkp-01) | 首页状态横幅与密钥库卡片 |
 | [UPD-01 至 UPD-09](#upd-01) | 更新本模块（设置 > 更新） |
 | [ADD-01 至 ADD-08](#add-01) | 安装 Oh My Keymint WebUI 插件（首页 > 推荐模块） |
 | [SET-01 至 SET-06](#set-01) | 保存设置、应用列表、立即应用与备份 |
@@ -31,7 +31,7 @@ WebUI 中的每个错误都有一个代码。错误提示会在末尾显示它�
 - 在 Oh My Keymint 中，把银行、支付和 Messages 应用保持在 **Targets** 范围之外——在那里每切换一次都会强行停止该应用、清除其缓存并重启 KeyMint，而这正是导致它们损坏的扰动。
 - 在 RKP-Mfr-Auto-Match 中，不要把这些应用加入伪装列表，也尽量避免无谓地更换 keybox 或更改厂商。
 
-## 状态横幅（RKP）
+## 状态横幅与密钥库卡片（RKP）
 
 ### RKP-01
 **无法读取模块状态。** WebUI 向模块脚本请求状态但没有得到回应。请从 root 管理器（KernelSU、APatch，或带 WebUI 应用的 Magisk）打开 WebUI，而不是普通浏览器。如果已经如此，模块文件可能已损坏：重新刷入最新压缩包并重启。
@@ -58,6 +58,11 @@ WebUI 中的每个错误都有一个代码。错误提示会在末尾显示它�
 **无需本模块（没有 `map[3]` 厂商）。** 这不是错误。你的密钥库是 RKP 密钥库，但没有 `map[3]` 厂商字段，因此没有可匹配的内容，也不会修改任何内容。
 
 打开：[远程密钥配置](https://source.android.com/docs/core/ota/modular-system/remote-key-provisioning)（Android 开源项目）。
+
+### RKP-07
+**密钥库的 RKP 证书记录的启动状态不是 green（`map[8]`）。** 这不是本模块的错误，也不是它能改变的。RKP 配置信息扩展（`1.3.6.1.4.1.11129.2.1.30`）可以包含键 8，即 `vb_state`：密钥配置时 KeyMint 上报的验证启动状态（`green`、`yellow`、`orange` 或 `red`；`orange` 表示 bootloader 已解锁）。Google 的 RKP 服务器会把该值与 `map[3]` 的厂商一起签入证书。Duck Detector 只有在证书链通过 Google 根证书校验（签名、签发角色、吊销）后才会读取它，并自 2026 年 12 月 16 日的更新起，对非 `green` 的值显示审查警告 **RKP verified boot**。修改该值会破坏签名，因此任何模块（包括本模块）都无法伪装：只有 RKP 证书记录为 `green` 的密钥库，或该字段出现之前的密钥库（没有 `map[8]`），才能消除该警告。首页的密钥库卡片会以 **RKP map[8] 启动状态** 显示该值。它是配置时的状态，而不是手机当前的启动状态，后者由其他检测单独检查。
+
+打开：[配置信息扩展](https://source.android.com/docs/security/features/keystore/attestation#provisioninginfo_extension_schema)（Android 开源项目）。
 
 ## 更新（UPD）
 

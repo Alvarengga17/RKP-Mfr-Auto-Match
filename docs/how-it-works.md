@@ -18,3 +18,5 @@ On boot (`post-fs-data`), it discovers the active keystore module and its keybox
 With **Oh My Keymint**, the attestation-ID property (`ro.product.manufacturer_for_attestation`) is aligned with OMK's `config.toml [device] manufacturer` instead of the keybox `map[3]`. OMK validates the IDs requested by keystore2 against that file; sending the keybox manufacturer makes key generation fail with `CANNOT_ATTEST_IDS` and Play Integrity drops to BASIC. The global `ro.product.manufacturer` still follows `map[3]`, and the WebUI shows both values when they differ.
 
 If your keybox is not RKP (no `map[3]`) or your phone already matches, it won't touch anything.
+
+The same pass reads `map[8]`, the Verified Boot state the keybox's RKP certificate was provisioned with, and the Keybox card shows it. It is only shown, never spoofed: Google's RKP server signed it into the certificate, so a keybox that says `orange` there keeps Duck Detector's **RKP verified boot** warning whatever runs on the phone ([RKP-07](troubleshooting.md#rkp-07)).

@@ -861,6 +861,10 @@
           <span class="kv-key" data-i18n="kv.rkpMfr">RKP map[3]</span>
           <span class="kv-val" id="kbMfr">-</span>
         </div>
+        <div class="kv-row" id="kbVbRow" style="display:none;">
+          <span class="kv-key" data-i18n="kv.rkpVb">RKP map[8] boot state</span>
+          <span class="kv-val" id="kbVb">-</span>
+        </div>
         <div class="kv-row">
           <span class="kv-key" data-i18n="kv.attestMfr">Attestation ID manufacturer</span>
           <span class="kv-val" id="attestMfrVal">-</span>
@@ -878,6 +882,8 @@
           <span class="kv-val" id="kbPath">-</span>
         </div>
         <div id="attestNote" class="setting-desc" style="display:none;margin-top:10px;"></div>
+        <div id="vbNote" class="setting-desc" style="display:none;margin-top:10px;"><span id="vbNoteText"></span>
+          <button type="button" id="vbHelp" class="status-help"></button></div>
       </div>
 
       <div class="card" id="appsCard">
@@ -1471,6 +1477,9 @@
       "card.log": "Last Boot / Apply Log",
       "kv.keyboxType": "Keybox type",
       "kv.rkpMfr": "RKP map[3]",
+      "kv.rkpVb": "RKP map[8] boot state",
+      "vb.none": "not recorded",
+      "vb.note": "This keybox's RKP certificate records the boot state \"{state}\". Google's RKP server signed it in when the phone this key came from was provisioned. Duck Detector checks that signature and, since its 16 Dec 2026 update, warns \"RKP verified boot\" for anything but green. No module can change a signed value, so only a keybox whose RKP certificate records green, or no boot state, clears the warning.",
       "kv.attestMfr": "Attestation ID manufacturer",
       "props.stockNote": "ro.product.manufacturer is left as it is on this phone: its own camera stops working with another value. Apps still get the keybox manufacturer.",
       "attest.note": "Oh My Keymint validates attestation IDs against config.toml, so this stays {attest} while the keybox manufacturer is {mfr}. This keeps key generation and Play Integrity working. For full consistency, set manufacturer under [device] in OMK config.toml to {mfr} and restart OMK.",
@@ -1790,6 +1799,9 @@
       "card.log": "上次启动 / 应用日志",
       "kv.keyboxType": "密钥库类型",
       "kv.rkpMfr": "RKP map[3]",
+      "kv.rkpVb": "RKP map[8] 启动状态",
+      "vb.none": "未记录",
+      "vb.note": "此密钥库的 RKP 证书记录的启动状态为“{state}”。这是该密钥所属手机在配置时由 Google 的 RKP 服务器签入证书的。Duck Detector 会校验该签名，并自 2026 年 12 月 16 日的更新起，对非 green 的值显示“RKP verified boot”警告。已签名的值无法被任何模块修改，只有 RKP 证书记录为 green（或未记录启动状态）的密钥库才能消除该警告。",
       "kv.attestMfr": "认证 ID 厂商",
       "props.stockNote": "在这台手机上 ro.product.manufacturer 保持原值：改成其他值后系统自带相机无法工作。应用仍会获得 keybox 的厂商。",
       "attest.note": "Oh My Keymint 会用 config.toml 校验认证 ID，因此这里保持 {attest}，而密钥库厂商为 {mfr}。这样可保证密钥生成和 Play Integrity 正常。如需完全一致，可将 OMK config.toml 中 [device] 的 manufacturer 改为 {mfr} 并重启 OMK。",
@@ -2450,6 +2462,26 @@
       document.getElementById("kbMfr").textContent = rkpMfr || t("common.none");
       document.getElementById("attestMfrVal").textContent = attestMfr || t("common.none");
       document.getElementById("ksModuleVal").textContent = ksModule || t("common.none");
+      // map[8]: the Verified Boot state the keybox's RKP certificate was provisioned with, signed by Google's RKP
+      // server. Duck Detector warns about anything but green; a signed value cannot be changed on the phone (RKP-07).
+      var rkpVb = String(data.RKP_VB || "").toLowerCase();
+      var vbRow = document.getElementById("kbVbRow"), vbNote = document.getElementById("vbNote");
+      var vbEl = dyn(document.getElementById("kbVb"));
+      if (isRkp && rkpMfr) {
+        vbRow.style.display = "";
+        vbEl.innerHTML = rkpVb
+          ? '<span class="pill ' + (rkpVb === "green" ? "ok" : "warn") + '">' + escapeHtml(rkpVb) + "</span>"
+          : '<span class="pill info">' + escapeHtml(t("vb.none")) + "</span>";
+      } else {
+        vbRow.style.display = "none";
+      }
+      if (isRkp && rkpMfr && rkpVb && rkpVb !== "green") {
+        dyn(document.getElementById("vbNoteText")).textContent = t("vb.note", { state: rkpVb });
+        dyn(document.getElementById("vbHelp")).textContent = t("err.help", { code: "RKP-07" });
+        vbNote.style.display = "";
+      } else {
+        vbNote.style.display = "none";
+      }
       var attestNote = document.getElementById("attestNote");
       if (attestMfr && rkpMfr && attestMfr !== rkpMfr) {
         attestNote.textContent = t("attest.note", { attest: attestMfr, mfr: rkpMfr });
@@ -3941,6 +3973,7 @@
   document.getElementById("updHelpBtn").addEventListener("click", function () { openExternalUrl(helpUrl(this.getAttribute("data-code") || "")); });
   // the help link sits inside the status banner, whose taps unlock the developer option: keep them apart
   document.getElementById("statusHelp").addEventListener("click", function (e) { e.stopPropagation(); if (bannerCode) openExternalUrl(helpUrl(bannerCode)); });
+  document.getElementById("vbHelp").addEventListener("click", function () { openExternalUrl(helpUrl("RKP-07")); });
 
   document.getElementById("themeGrid").addEventListener("click", function (e) {
     var btn = e.target.closest(".theme-opt");
