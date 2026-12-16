@@ -9,7 +9,7 @@ WebUI 中的每个错误都有一个代码。错误提示会在末尾显示它�
 | 代码 | 范围 |
 | --- | --- |
 | [应用在更改后无法使用](#app-broke) | 银行应用崩溃或 RCS 失效——重装即可修复 |
-| [RKP-01 至 RKP-07](#rkp-01) | 首页状态横幅与密钥库卡片 |
+| [RKP-01 至 RKP-08](#rkp-01) | 首页状态横幅与密钥库卡片 |
 | [UPD-01 至 UPD-09](#upd-01) | 更新本模块（设置 > 更新） |
 | [ADD-01 至 ADD-08](#add-01) | 安装 Oh My Keymint WebUI 插件（首页 > 推荐模块） |
 | [SET-01 至 SET-06](#set-01) | 保存设置、应用列表、立即应用与备份 |
@@ -60,9 +60,20 @@ WebUI 中的每个错误都有一个代码。错误提示会在末尾显示它�
 打开：[远程密钥配置](https://source.android.com/docs/core/ota/modular-system/remote-key-provisioning)（Android 开源项目）。
 
 ### RKP-07
-**密钥库的 RKP 证书记录的启动状态不是 green（`map[8]`）。** 这不是本模块的错误，也不是它能改变的。RKP 配置信息扩展（`1.3.6.1.4.1.11129.2.1.30`）可以包含键 8，即 `vb_state`：密钥配置时 KeyMint 上报的验证启动状态（`green`、`yellow`、`orange` 或 `red`；`orange` 表示 bootloader 已解锁）。Google 的 RKP 服务器会把该值与 `map[3]` 的厂商一起签入证书。Duck Detector 只有在证书链通过 Google 根证书校验（签名、签发角色、吊销）后才会读取它，并自 2026 年 12 月 16 日的更新起，对非 `green` 的值显示审查警告 **RKP verified boot**。修改该值会破坏签名，因此任何模块（包括本模块）都无法伪装：只有 RKP 证书记录为 `green` 的密钥库，或该字段出现之前的密钥库（没有 `map[8]`），才能消除该警告。首页的密钥库卡片会以 **RKP map[8] 启动状态** 显示该值。它是配置时的状态，而不是手机当前的启动状态，后者由其他检测单独检查。
+**密钥库的 RKP 证书记录的启动状态不是 green（`map[8]`）。** 这不是本模块的错误。已签名的值本身无法修改，但 Duck 单独读到的值可以——见 RKP-08。RKP 配置信息扩展（`1.3.6.1.4.1.11129.2.1.30`）可以包含键 8，即 `vb_state`：密钥配置时 KeyMint 上报的验证启动状态（`green`、`yellow`、`orange` 或 `red`；`orange` 表示 bootloader 已解锁）。Google 的 RKP 服务器会把该值与 `map[3]` 的厂商一起签入证书。Duck Detector 只有在证书链通过 Google 根证书校验（签名、签发角色、吊销）后才会读取它，并自 2026 年 12 月 16 日的更新起，对非 `green` 的值显示审查警告 **RKP verified boot**。修改已签名的值会破坏签名，因此干净的解决方案是使用 RKP 证书记录为 `green` 的密钥库，或该字段出现之前的密钥库（没有 `map[8]`）。*可行* 的是在 Duck 自己的进程内改变 **仅 Duck 读到** 的值，而不触碰已签名的字节——见 RKP-08。首页的密钥库卡片会以 **RKP map[8] 启动状态** 显示该值。它是配置时的状态，而不是手机当前的启动状态，后者由其他检测单独检查。
 
 打开：[配置信息扩展](https://source.android.com/docs/security/features/keystore/attestation#provisioninginfo_extension_schema)（Android 开源项目）。
+
+### RKP-08
+**仅为 Duck Detector 伪装启动状态（内核补丁）。** 当 `map[8]` 不是 green 时（RKP-07），密钥库卡片会提供一个仅针对 Duck 的选项。一个可加载内核对象仅在 Duck Detector 的线程上设置 CPU **硬件断点**，并在 Duck 读取配置扩展时，把它收到的 `vb_state` 改写为 `green`（当 `green` 放不下时，例如 `red`，则隐藏键 8）。调试寄存器不改动内存中的任何字节——不改代码、不改 GOT、不产生被复制的页——因此 Duck 的任何 hook 扫描都无法发现它，手机上的其他部分也不受影响：真实启动状态和所有其他应用都保持原样。它被 **锁定到 Duck Detector**（包名硬编码在内核对象中，并在任何修补前从进程自身的 `argv[0]` 再次核对），因此无法指向其他应用，也无法改为全局。
+
+使用方法：
+- **先构建。** 内核对象按 GKI KMI 在 CI（GitHub Actions）中构建。请刷入包含适配你设备 KMI 对象的构建；若没有，卡片会显示 *没有适配此设备的内核对象*。
+- **立即加载** 运行一次加载器（手机须已开机——断点地址读取自运行中的 `zygote64`）。**卸载** 移除它。两者都是热操作，无需重启。
+- **每次开机加载** 默认关闭。请仅在手动“加载”成功后开启，以免有问题的对象导致手机 bootloop——除非你主动开启，否则重启后对象总是处于未加载状态。
+- **Zygisk 回退（可被检测）** 用于没有匹配内核对象的设备：改为在用户空间修补 Duck。该方式会写入 Duck 扫描可见的 GOT 条目，因此仅在内核对象未加载且你开启它时才运行。
+
+在 shell 中也可以做同样的事：`su -c 'sh /data/adb/modules/rkp_mfr_auto/rkpvb_lkm.sh load'`（还有 `status` / `unload`）。
 
 ## 更新（UPD）
 

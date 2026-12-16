@@ -9,7 +9,7 @@ Still stuck? Turn on the debug log (Settings > Debug Logging), reboot, do what w
 | Codes | Area |
 | --- | --- |
 | [App stopped working after a change](#app-broke) | A banking app crashes, or RCS stops — a reinstall fixes it |
-| [RKP-01 to RKP-07](#rkp-01) | Status banner and Keybox card on Home |
+| [RKP-01 to RKP-08](#rkp-01) | Status banner and Keybox card on Home |
 | [UPD-01 to UPD-09](#upd-01) | Updating this module (Settings > Updates) |
 | [ADD-01 to ADD-08](#add-01) | Installing the Oh My Keymint WebUI addon (Home > Recommended modules) |
 | [SET-01 to SET-06](#set-01) | Saving settings, the app list, Hot Apply and backups |
@@ -60,9 +60,20 @@ Opens: [Remote Key Provisioning](https://source.android.com/docs/core/ota/modula
 Opens: [Remote Key Provisioning](https://source.android.com/docs/core/ota/modular-system/remote-key-provisioning) (Android Open Source Project).
 
 ### RKP-07
-**The keybox's RKP certificate records a boot state other than green (`map[8]`).** Not an error of this module, and nothing it can change. The RKP provisioning extension (`1.3.6.1.4.1.11129.2.1.30`) can carry key 8, `vb_state`: the Verified Boot state KeyMint reported when the key was provisioned (`green`, `yellow`, `orange` or `red`; `orange` means an unlocked bootloader). Google's RKP server signs that value into the certificate together with the manufacturer of `map[3]`. Duck Detector reads it only after the chain verifies against Google's root (signatures, issuance roles, revocation), and since its update of 16 December 2026 it raises the review warning **RKP verified boot** for anything but `green`. Changing the value would break that signature, so no module, this one included, can spoof it: the warning goes away only with a keybox whose RKP certificate records `green`, or one from before the field existed (no `map[8]`). The Keybox card on Home shows the value as **RKP map[8] boot state**. It is the state at provisioning, not the phone's current boot state, which other checks look at separately.
+**The keybox's RKP certificate records a boot state other than green (`map[8]`).** Not an error of this module. The signed value itself cannot be changed, but the value Duck alone reads can — see RKP-08. The RKP provisioning extension (`1.3.6.1.4.1.11129.2.1.30`) can carry key 8, `vb_state`: the Verified Boot state KeyMint reported when the key was provisioned (`green`, `yellow`, `orange` or `red`; `orange` means an unlocked bootloader). Google's RKP server signs that value into the certificate together with the manufacturer of `map[3]`. Duck Detector reads it only after the chain verifies against Google's root (signatures, issuance roles, revocation), and since its update of 16 December 2026 it raises the review warning **RKP verified boot** for anything but `green`. Changing the signed value would break that signature, so the clean fix is a keybox whose RKP certificate records `green`, or one from before the field existed (no `map[8]`). What *is* possible is to change the value **Duck alone reads**, in Duck's own process, without touching the signed bytes — see RKP-08. The Keybox card on Home shows the value as **RKP map[8] boot state**. It is the state at provisioning, not the phone's current boot state, which other checks look at separately.
 
 Opens: [the provisioning information extension](https://source.android.com/docs/security/features/keystore/attestation#provisioninginfo_extension_schema) (Android Open Source Project).
+
+### RKP-08
+**Greening the boot state for Duck Detector only (kernel patch).** When `map[8]` is not green (RKP-07), the Keybox card offers a Duck-only option. A loadable kernel object sets a CPU **hardware breakpoint** on Duck Detector's threads alone and, as Duck reads the provisioning extension, rewrites the `vb_state` it receives to `green` (or hides key 8 when `green` will not fit, e.g. for `red`). A debug register changes no bytes in memory — not code, not the GOT, not a copied page — so none of Duck's hook scans see it, and nothing else on the phone is affected: the real boot state and every other app are untouched. It is **locked to Duck Detector** (the package is hardcoded in the kernel object and re-checked from the process's own `argv[0]` before any patch), so it cannot be aimed at another app or made global.
+
+How to use it:
+- **Build first.** The kernel object is built per GKI KMI in CI (GitHub Actions). Flash a build that includes the object for your device's KMI; if there is none, the card shows *no kernel object for this device*.
+- **Load now** runs the loader once (the phone must be booted — the breakpoint address is read from a running `zygote64`). **Unload** removes it. Both are hot; no reboot.
+- **Load at every boot** is off by default. Turn it on only after a manual Load has worked, so a faulty object can never bootloop the phone — a reboot always comes up with the object not loaded unless you opted in.
+- **Zygisk fallback (detectable)** is for devices with no matching kernel object: it patches Duck in userspace instead. That path writes a GOT entry Duck's scan can see, so it runs only while the kernel object is not loaded, and only when you turn it on.
+
+From a shell you can do the same: `su -c 'sh /data/adb/modules/rkp_mfr_auto/rkpvb_lkm.sh load'` (also `status` / `unload`).
 
 ## Updates (UPD)
 

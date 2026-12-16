@@ -884,6 +884,33 @@
         <div id="attestNote" class="setting-desc" style="display:none;margin-top:10px;"></div>
         <div id="vbNote" class="setting-desc" style="display:none;margin-top:10px;"><span id="vbNoteText"></span>
           <button type="button" id="vbHelp" class="status-help"></button></div>
+        <div id="lkmPanel" class="suggest-box" style="display:none;margin-top:10px;">
+          <div class="setting-title" data-i18n="lkm.title">Green the boot state for Duck only (kernel)</div>
+          <div class="setting-desc" data-i18n="lkm.desc"></div>
+          <div class="kv-row" style="margin-top:8px;">
+            <span class="kv-key" data-i18n="lkm.status">Kernel patch</span>
+            <span class="kv-val" id="lkmStatus">-</span>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;margin:10px 0;">
+            <button type="button" class="btn-chip primary" id="lkmLoadBtn" data-i18n="lkm.load">Load now</button>
+            <button type="button" class="btn-chip" id="lkmUnloadBtn" data-i18n="lkm.unload">Unload</button>
+            <button type="button" id="lkmHelp" class="status-help"></button>
+          </div>
+          <div class="setting-row">
+            <div>
+              <div class="setting-title" data-i18n="lkm.auto">Load at every boot</div>
+              <div class="setting-desc" data-i18n="lkm.autoDesc"></div>
+            </div>
+            <label class="switch"><input type="checkbox" id="lkmAutoToggle" /><span class="slider"></span></label>
+          </div>
+          <div class="setting-row">
+            <div>
+              <div class="setting-title" data-i18n="lkm.fallback">Zygisk fallback (detectable)</div>
+              <div class="setting-desc" data-i18n="lkm.fallbackDesc"></div>
+            </div>
+            <label class="switch"><input type="checkbox" id="lkmFallbackToggle" /><span class="slider"></span></label>
+          </div>
+        </div>
       </div>
 
       <div class="card" id="appsCard">
@@ -1254,6 +1281,9 @@
   window.addEventListener("unhandledrejection", function (e) { noteErr("promise: " + String((e && e.reason && (e.reason.message || e.reason)) || "?")); });
 
   var SCRIPT_PATH = "/data/adb/modules/rkp_mfr_auto/post-fs-data.sh";
+  var RKPVB_SH = "/data/adb/modules/rkp_mfr_auto/rkpvb_lkm.sh";       // Duck-only boot-state LKM loader
+  var VB_FALLBACK_PATH = "/data/adb/rkp_mfr_auto.vb_fallback";        // opt-in Zygisk fallback (detectable)
+  var VB_AUTO_PATH = "/data/adb/rkp_mfr_auto.vb_lkm_auto";            // opt-in auto-load at boot
   var CONF_PATH = "/data/adb/rkp_mfr_auto.conf";
   var DEV_FLAG = "/data/adb/rkp_mfr_auto.dev";   // the developer option: until=<epoch seconds> or until=forever
   var EXCLUDE_PATH = "/data/adb/rkp_mfr_auto.exclude";
@@ -1479,7 +1509,30 @@
       "kv.rkpMfr": "RKP map[3]",
       "kv.rkpVb": "RKP map[8] boot state",
       "vb.none": "not recorded",
-      "vb.note": "This keybox's RKP certificate records the boot state \"{state}\". Google's RKP server signed it in when the phone this key came from was provisioned. Duck Detector checks that signature and, since its 16 Dec 2026 update, warns \"RKP verified boot\" for anything but green. No module can change a signed value, so only a keybox whose RKP certificate records green, or no boot state, clears the warning.",
+      "vb.note": "This keybox's RKP certificate records the boot state \"{state}\". Google's RKP server signed it in when the phone this key came from was provisioned. Duck Detector checks that signature and, since its 16 Dec 2026 update, warns \"RKP verified boot\" for anything but green. The signed value cannot be changed, so a keybox whose RKP certificate records green, or no boot state, is the clean fix; the option below only changes what Duck reads, in Duck's process.",
+      "lkm.title": "Green the boot state for Duck only (kernel)",
+      "lkm.desc": "A kernel object sets a CPU hardware breakpoint on Duck Detector's threads alone and rewrites the boot state it reads to \"green\" — no code or GOT bytes change, so Duck's hook scans see nothing. It is locked to Duck Detector and cannot be aimed at any other app or change the real device state. Build the module first (CI) so the kernel object for your device is bundled.",
+      "lkm.status": "Kernel patch",
+      "lkm.load": "Load now",
+      "lkm.unload": "Unload",
+      "lkm.auto": "Load at every boot",
+      "lkm.autoDesc": "Off by default. Turn on only after a manual Load has worked, so a bad object can never bootloop the phone.",
+      "lkm.fallback": "Zygisk fallback (detectable)",
+      "lkm.fallbackDesc": "For devices with no matching kernel object: patches Duck in userspace instead. This one writes a GOT entry Duck can detect, and is used only while the kernel object is not loaded.",
+      "lkm.st.loaded": "loaded (Duck-only, kernel breakpoint)",
+      "lkm.st.loadedInsmod": "loaded via insmod (Duck-only)",
+      "lkm.st.off": "not loaded",
+      "lkm.st.noDuck": "Duck Detector is not installed",
+      "lkm.st.noKmi": "could not detect this kernel's KMI",
+      "lkm.st.noKo": "no kernel object for this device — build in CI",
+      "lkm.st.noVa": "could not read the breakpoint address (is the phone booted?)",
+      "lkm.st.failed": "load failed — see the debug log",
+      "toast.lkmLoaded": "Boot-state patch loaded for Duck",
+      "toast.lkmUnloaded": "Boot-state patch unloaded",
+      "toast.lkmAuto": "Load at boot turned on",
+      "toast.lkmAutoOff": "Load at boot turned off",
+      "toast.lkmFallback": "Zygisk fallback turned on",
+      "toast.lkmFallbackOff": "Zygisk fallback turned off",
       "kv.attestMfr": "Attestation ID manufacturer",
       "props.stockNote": "ro.product.manufacturer is left as it is on this phone: its own camera stops working with another value. Apps still get the keybox manufacturer.",
       "attest.note": "Oh My Keymint validates attestation IDs against config.toml, so this stays {attest} while the keybox manufacturer is {mfr}. This keeps key generation and Play Integrity working. For full consistency, set manufacturer under [device] in OMK config.toml to {mfr} and restart OMK.",
@@ -1801,7 +1854,30 @@
       "kv.rkpMfr": "RKP map[3]",
       "kv.rkpVb": "RKP map[8] 启动状态",
       "vb.none": "未记录",
-      "vb.note": "此密钥库的 RKP 证书记录的启动状态为“{state}”。这是该密钥所属手机在配置时由 Google 的 RKP 服务器签入证书的。Duck Detector 会校验该签名，并自 2026 年 12 月 16 日的更新起，对非 green 的值显示“RKP verified boot”警告。已签名的值无法被任何模块修改，只有 RKP 证书记录为 green（或未记录启动状态）的密钥库才能消除该警告。",
+      "vb.note": "此密钥库的 RKP 证书记录的启动状态为“{state}”。这是该密钥所属手机在配置时由 Google 的 RKP 服务器签入证书的。Duck Detector 会校验该签名，并自 2026 年 12 月 16 日的更新起，对非 green 的值显示“RKP verified boot”警告。已签名的值无法被修改，记录为 green（或未记录启动状态）的密钥库才是干净的解决方案；下面的选项只改变 Duck 进程内读到的值。",
+      "lkm.title": "仅为 Duck 伪装启动状态（内核）",
+      "lkm.desc": "内核模块仅在 Duck Detector 的线程上设置 CPU 硬件断点，把它读到的启动状态改写为“green”——不改动任何代码或 GOT 字节，因此 Duck 的 hook 扫描无法发现。它被锁定到 Duck Detector，无法指向其他应用，也不改变设备的真实状态。请先通过 CI 构建模块，使适配你设备的内核对象被打包进来。",
+      "lkm.status": "内核补丁",
+      "lkm.load": "立即加载",
+      "lkm.unload": "卸载",
+      "lkm.auto": "每次开机加载",
+      "lkm.autoDesc": "默认关闭。请仅在手动“加载”成功后开启，以免有问题的对象导致手机 bootloop。",
+      "lkm.fallback": "Zygisk 回退（可被检测）",
+      "lkm.fallbackDesc": "用于没有匹配内核对象的设备：改为在用户空间修补 Duck。此方式会写入 Duck 可检测的 GOT 条目，仅在内核对象未加载时启用。",
+      "lkm.st.loaded": "已加载（仅 Duck，内核断点）",
+      "lkm.st.loadedInsmod": "已通过 insmod 加载（仅 Duck）",
+      "lkm.st.off": "未加载",
+      "lkm.st.noDuck": "未安装 Duck Detector",
+      "lkm.st.noKmi": "无法识别此内核的 KMI",
+      "lkm.st.noKo": "没有适配此设备的内核对象——请在 CI 构建",
+      "lkm.st.noVa": "无法读取断点地址（手机是否已开机完成？）",
+      "lkm.st.failed": "加载失败——请查看调试日志",
+      "toast.lkmLoaded": "已为 Duck 加载启动状态补丁",
+      "toast.lkmUnloaded": "已卸载启动状态补丁",
+      "toast.lkmAuto": "已开启开机加载",
+      "toast.lkmAutoOff": "已关闭开机加载",
+      "toast.lkmFallback": "已开启 Zygisk 回退",
+      "toast.lkmFallbackOff": "已关闭 Zygisk 回退",
       "kv.attestMfr": "认证 ID 厂商",
       "props.stockNote": "在这台手机上 ro.product.manufacturer 保持原值：改成其他值后系统自带相机无法工作。应用仍会获得 keybox 的厂商。",
       "attest.note": "Oh My Keymint 会用 config.toml 校验认证 ID，因此这里保持 {attest}，而密钥库厂商为 {mfr}。这样可保证密钥生成和 Play Integrity 正常。如需完全一致，可将 OMK config.toml 中 [device] 的 manufacturer 改为 {mfr} 并重启 OMK。",
@@ -2475,12 +2551,16 @@
       } else {
         vbRow.style.display = "none";
       }
+      var lkmPanel = document.getElementById("lkmPanel");
       if (isRkp && rkpMfr && rkpVb && rkpVb !== "green") {
         dyn(document.getElementById("vbNoteText")).textContent = t("vb.note", { state: rkpVb });
         dyn(document.getElementById("vbHelp")).textContent = t("err.help", { code: "RKP-07" });
         vbNote.style.display = "";
+        lkmPanel.style.display = "";
+        loadLkmStatus();
       } else {
         vbNote.style.display = "none";
+        lkmPanel.style.display = "none";
       }
       var attestNote = document.getElementById("attestNote");
       if (attestMfr && rkpMfr && attestMfr !== rkpMfr) {
@@ -3974,6 +4054,56 @@
   // the help link sits inside the status banner, whose taps unlock the developer option: keep them apart
   document.getElementById("statusHelp").addEventListener("click", function (e) { e.stopPropagation(); if (bannerCode) openExternalUrl(helpUrl(bannerCode)); });
   document.getElementById("vbHelp").addEventListener("click", function () { openExternalUrl(helpUrl("RKP-07")); });
+
+  // --- Duck-only boot-state LKM control (shown under the Keybox card when vb_state is not green) ---
+  function lkmStateLabel(state) {
+    var map = {
+      "loaded": "lkm.st.loaded", "loaded-insmod": "lkm.st.loadedInsmod", "off": "lkm.st.off",
+      "no-duck": "lkm.st.noDuck", "no-kmi": "lkm.st.noKmi", "no-ko": "lkm.st.noKo",
+      "no-va": "lkm.st.noVa", "load-failed": "lkm.st.failed"
+    };
+    return map[state] ? t(map[state]) : (state || t("lkm.st.off"));
+  }
+  function loadLkmStatus() {
+    ksuExec("sh " + RKPVB_SH + " status").then(function (res) {
+      var state = "", out = (res && res.stdout) || "";
+      out.split("\n").forEach(function (ln) {
+        var m = ln.match(/^RKPVB_STATE=(.*)$/);
+        if (m) state = m[1].trim();
+      });
+      dyn(document.getElementById("lkmStatus")).textContent = lkmStateLabel(state);
+    });
+    // reflect the two opt-in flags on the toggles
+    ksuExec('[ -f "' + VB_AUTO_PATH + '" ] && echo 1 || echo 0').then(function (r) {
+      document.getElementById("lkmAutoToggle").checked = String((r && r.stdout) || "").indexOf("1") === 0;
+    });
+    ksuExec('[ -f "' + VB_FALLBACK_PATH + '" ] && echo 1 || echo 0').then(function (r) {
+      document.getElementById("lkmFallbackToggle").checked = String((r && r.stdout) || "").indexOf("1") === 0;
+    });
+  }
+  document.getElementById("lkmHelp").addEventListener("click", function () { openExternalUrl(helpUrl("RKP-08")); });
+  document.getElementById("lkmLoadBtn").addEventListener("click", function () {
+    var b = this; b.disabled = true;
+    ksuExec("sh " + RKPVB_SH + " load").then(function (res) {
+      var out = (res && res.stdout) || "", ok = out.indexOf("RKPVB_STATE=loaded") === 0 || out.indexOf("loaded-insmod") >= 0;
+      showToast(ok ? t("toast.lkmLoaded") : lkmStateLabel((out.match(/^RKPVB_STATE=(.*)$/m) || [])[1] || ""), 0, ok ? "" : "RKP-08");
+      b.disabled = false; loadLkmStatus();
+    });
+  });
+  document.getElementById("lkmUnloadBtn").addEventListener("click", function () {
+    var b = this; b.disabled = true;
+    ksuExec("sh " + RKPVB_SH + " unload").then(function () { showToast(t("toast.lkmUnloaded")); b.disabled = false; loadLkmStatus(); });
+  });
+  document.getElementById("lkmAutoToggle").addEventListener("change", function () {
+    var on = this.checked;
+    ksuExec(on ? 'touch "' + VB_AUTO_PATH + '"' : 'rm -f "' + VB_AUTO_PATH + '"')
+      .then(function () { showToast(on ? t("toast.lkmAuto") : t("toast.lkmAutoOff")); });
+  });
+  document.getElementById("lkmFallbackToggle").addEventListener("change", function () {
+    var on = this.checked;
+    ksuExec(on ? 'touch "' + VB_FALLBACK_PATH + '"' : 'rm -f "' + VB_FALLBACK_PATH + '"')
+      .then(function () { showToast(on ? t("toast.lkmFallback") : t("toast.lkmFallbackOff")); });
+  });
 
   document.getElementById("themeGrid").addEventListener("click", function (e) {
     var btn = e.target.closest(".theme-opt");
