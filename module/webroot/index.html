@@ -903,13 +903,6 @@
             </div>
             <label class="switch"><input type="checkbox" id="lkmAutoToggle" /><span class="slider"></span></label>
           </div>
-          <div class="setting-row">
-            <div>
-              <div class="setting-title" data-i18n="lkm.fallback">Zygisk fallback (detectable)</div>
-              <div class="setting-desc" data-i18n="lkm.fallbackDesc"></div>
-            </div>
-            <label class="switch"><input type="checkbox" id="lkmFallbackToggle" /><span class="slider"></span></label>
-          </div>
         </div>
       </div>
 
@@ -1282,7 +1275,6 @@
 
   var SCRIPT_PATH = "/data/adb/modules/rkp_mfr_auto/post-fs-data.sh";
   var RKPVB_SH = "/data/adb/modules/rkp_mfr_auto/rkpvb_lkm.sh";       // Duck-only boot-state LKM loader
-  var VB_FALLBACK_PATH = "/data/adb/rkp_mfr_auto.vb_fallback";        // opt-in Zygisk fallback (detectable)
   var VB_AUTO_PATH = "/data/adb/rkp_mfr_auto.vb_lkm_auto";            // opt-in auto-load at boot
   var CONF_PATH = "/data/adb/rkp_mfr_auto.conf";
   var DEV_FLAG = "/data/adb/rkp_mfr_auto.dev";   // the developer option: until=<epoch seconds> or until=forever
@@ -1517,8 +1509,6 @@
       "lkm.unload": "Unload",
       "lkm.auto": "Load at every boot",
       "lkm.autoDesc": "Off by default. Turn on only after a manual Load has worked, so a bad object can never bootloop the phone.",
-      "lkm.fallback": "Zygisk fallback (detectable)",
-      "lkm.fallbackDesc": "For devices with no matching kernel object: patches Duck in userspace instead. This one writes a GOT entry Duck can detect, and is used only while the kernel object is not loaded.",
       "lkm.st.loaded": "loaded (Duck-only, kernel breakpoint)",
       "lkm.st.loadedInsmod": "loaded via insmod (Duck-only)",
       "lkm.st.off": "not loaded",
@@ -1531,8 +1521,6 @@
       "toast.lkmUnloaded": "Boot-state patch unloaded",
       "toast.lkmAuto": "Load at boot turned on",
       "toast.lkmAutoOff": "Load at boot turned off",
-      "toast.lkmFallback": "Zygisk fallback turned on",
-      "toast.lkmFallbackOff": "Zygisk fallback turned off",
       "kv.attestMfr": "Attestation ID manufacturer",
       "props.stockNote": "ro.product.manufacturer is left as it is on this phone: its own camera stops working with another value. Apps still get the keybox manufacturer.",
       "attest.note": "Oh My Keymint validates attestation IDs against config.toml, so this stays {attest} while the keybox manufacturer is {mfr}. This keeps key generation and Play Integrity working. For full consistency, set manufacturer under [device] in OMK config.toml to {mfr} and restart OMK.",
@@ -1862,8 +1850,6 @@
       "lkm.unload": "卸载",
       "lkm.auto": "每次开机加载",
       "lkm.autoDesc": "默认关闭。请仅在手动“加载”成功后开启，以免有问题的对象导致手机 bootloop。",
-      "lkm.fallback": "Zygisk 回退（可被检测）",
-      "lkm.fallbackDesc": "用于没有匹配内核对象的设备：改为在用户空间修补 Duck。此方式会写入 Duck 可检测的 GOT 条目，仅在内核对象未加载时启用。",
       "lkm.st.loaded": "已加载（仅 Duck，内核断点）",
       "lkm.st.loadedInsmod": "已通过 insmod 加载（仅 Duck）",
       "lkm.st.off": "未加载",
@@ -1876,8 +1862,6 @@
       "toast.lkmUnloaded": "已卸载启动状态补丁",
       "toast.lkmAuto": "已开启开机加载",
       "toast.lkmAutoOff": "已关闭开机加载",
-      "toast.lkmFallback": "已开启 Zygisk 回退",
-      "toast.lkmFallbackOff": "已关闭 Zygisk 回退",
       "kv.attestMfr": "认证 ID 厂商",
       "props.stockNote": "在这台手机上 ro.product.manufacturer 保持原值：改成其他值后系统自带相机无法工作。应用仍会获得 keybox 的厂商。",
       "attest.note": "Oh My Keymint 会用 config.toml 校验认证 ID，因此这里保持 {attest}，而密钥库厂商为 {mfr}。这样可保证密钥生成和 Play Integrity 正常。如需完全一致，可将 OMK config.toml 中 [device] 的 manufacturer 改为 {mfr} 并重启 OMK。",
@@ -4073,12 +4057,9 @@
       });
       dyn(document.getElementById("lkmStatus")).textContent = lkmStateLabel(state);
     });
-    // reflect the two opt-in flags on the toggles
+    // reflect the load-at-boot flag on its toggle
     ksuExec('[ -f "' + VB_AUTO_PATH + '" ] && echo 1 || echo 0').then(function (r) {
       document.getElementById("lkmAutoToggle").checked = String((r && r.stdout) || "").indexOf("1") === 0;
-    });
-    ksuExec('[ -f "' + VB_FALLBACK_PATH + '" ] && echo 1 || echo 0').then(function (r) {
-      document.getElementById("lkmFallbackToggle").checked = String((r && r.stdout) || "").indexOf("1") === 0;
     });
   }
   document.getElementById("lkmHelp").addEventListener("click", function () { openExternalUrl(helpUrl("RKP-08")); });
@@ -4098,11 +4079,6 @@
     var on = this.checked;
     ksuExec(on ? 'touch "' + VB_AUTO_PATH + '"' : 'rm -f "' + VB_AUTO_PATH + '"')
       .then(function () { showToast(on ? t("toast.lkmAuto") : t("toast.lkmAutoOff")); });
-  });
-  document.getElementById("lkmFallbackToggle").addEventListener("change", function () {
-    var on = this.checked;
-    ksuExec(on ? 'touch "' + VB_FALLBACK_PATH + '"' : 'rm -f "' + VB_FALLBACK_PATH + '"')
-      .then(function () { showToast(on ? t("toast.lkmFallback") : t("toast.lkmFallbackOff")); });
   });
 
   document.getElementById("themeGrid").addEventListener("click", function (e) {

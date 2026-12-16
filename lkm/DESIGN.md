@@ -1,4 +1,4 @@
-# Duck-only RKP boot-state patch (LKM + Zygisk fallback)
+# Duck-only RKP boot-state patch (LKM)
 
 ## The problem
 
@@ -38,7 +38,7 @@ against their backing file that catches the BRK byte a uprobe leaves as a
 copy-on-write page. A global property spoof is also wrong here: it would lie
 about the whole device's boot state, not just to the one detector.
 
-## The LKM (primary path)
+## The LKM
 
 A **per-task CPU hardware breakpoint** (arm64 debug register, `HW_BREAKPOINT_X`)
 on the first instruction of `i2d_ASN1_OCTET_STRING`. A debug register changes no
@@ -96,21 +96,6 @@ conscrypt `libcrypto.so` (or `libjavacrypto.so` when BoringSSL is linked static)
 and prints the VA. The loader passes it as `bp_addr`. The helper must run after
 zygote is up, i.e. not at `post-fs-data` — which is why loading is done after
 boot, on demand (and is also why hot load is natural here).
-
-## The Zygisk fallback (unsupported devices only)
-
-On a device with no matching `.ko` (KMI not built, or it will not load), the
-companion sets `vb_fallback` for Duck **only when** the user opted in
-(`/data/adb/rkp_mfr_auto.vb_fallback` exists) **and** the kernel object is not in
-`/proc/modules`. The module then GOT-patches `i2d_ASN1_OCTET_STRING` in
-`libjavacrypto.so` inside Duck's process and stays resident (it cannot
-`dlclose`, since the trampoline lives in it). The replacement does the same CBOR
-edit on the parsed `ASN1_STRING` before calling the original.
-
-This writes a GOT entry, which Duck's GOT/PLT scan can see — that is why it is
-only the fallback, never the default. If `/proc/modules` cannot be read the
-companion assumes the LKM is present and leaves the fallback off, preferring
-stealth over a detectable hook.
 
 ## Build / CI
 

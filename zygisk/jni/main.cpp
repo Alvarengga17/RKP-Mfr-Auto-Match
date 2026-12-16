@@ -25,9 +25,6 @@ constexpr const char *kProtectedPath = "/data/adb/rkp_mfr_auto.protected";
 constexpr const char *kCamAutoPath = "/data/adb/rkp_mfr_auto.cam_auto";
 constexpr const char *kHotAppliedPath = "/data/adb/rkp_mfr_auto.hot_applied";
 constexpr const char *kDebugLogPath = "/data/adb/rkp_mfr_auto.log";
-// Zygisk vb_state fallback: present only when the user opted in (WebUI) AND the
-// kernel object could not load on this device. See kVbFallbackPath usage below.
-constexpr const char *kVbFallbackPath = "/data/adb/rkp_mfr_auto.vb_fallback";
 constexpr off_t kMaxLogBytes = 256 * 1024;
 static pthread_mutex_t g_log_mu = PTHREAD_MUTEX_INITIALIZER;
 
@@ -108,9 +105,6 @@ struct CompanionReply {
     uint8_t hook_vendor;
     uint8_t prop_override;  // 1 = also switch on libc's property overrides in this process (see kOverrideProp)
     uint8_t debug;          // 1 = the debug log is on: report what the override did
-    uint8_t vb_fallback;    // 1 = this is Duck, the LKM is not loaded, and the fallback is enabled: GOT-patch
-                            // i2d_ASN1_OCTET_STRING in-process to green the RKP boot state (see kVbFallbackPath).
-                            // Detectable (our library stays resident), so only used where no kernel object fits.
     char target_mfr[PROP_VALUE_MAX];
 };
 
@@ -444,21 +438,6 @@ static void append_debug_text(const char *text) {
 // process after it tried the property override (the process itself cannot write the log).
 constexpr char kReportMark = '\x01';
 
-// Is the rkpvb kernel object loaded right now? Reads /proc/modules (companion
-// runs as root). If it cannot be read we assume loaded, so the detectable GOT
-// fallback stays OFF unless we are sure the stealthy LKM is absent.
-static bool lkm_loaded() {
-    FILE *fp = fopen("/proc/modules", "re");
-    if (!fp) return true;                 // conservative: prefer stealth
-    char line[256];
-    bool found = false;
-    while (fgets(line, sizeof(line), fp)) {
-        if (strncmp(line, "rkpvb ", 6) == 0) { found = true; break; }
-    }
-    fclose(fp);
-    return found;
-}
-
 static void companion_handler(int fd) {
     CompanionReply reply{};
     uint32_t name_len = 0;
@@ -563,14 +542,6 @@ static void companion_handler(int fd) {
         }
     }
 
-    // vb_state fallback: Duck only, user opted in, and no kernel object loaded.
-    // The LKM is the stealthy path; this GOT patch is the detectable last resort
-    // for devices with no matching .ko. Independent of the manufacturer spoof
-    // above (boot state and manufacturer are different checks).
-    if (is_detector && access(kVbFallbackPath, F_OK) == 0 && !lkm_loaded()) {
-        reply.vb_fallback = 1;
-    }
-
     if (debug_log) {
         reply.debug = 1;
         append_debug_log(proc_name, reply, stock_global, is_cam, is_wl);
@@ -601,100 +572,6 @@ static bool find_lib_dev_inode(const char *lib_suffix, dev_t *out_dev, ino_t *ou
     }
     fclose(fp);
     return found;
-}
-
-// ---------------------------------------------------------------------------
-// vb_state GOT fallback (Duck only, when no kernel object is loaded).
-//
-// Same edit as the LKM, done in userspace: before conscrypt serialises the RKP
-// provisioning extension with i2d_ASN1_OCTET_STRING, rewrite the parsed CBOR so
-// map key 8 (vb_state) reads "green", or hide the key when "green" will not fit.
-// This writes a GOT entry (detectable by Duck's GOT/PLT scan), which is exactly
-// why it is only the fallback; the kernel hardware breakpoint leaves no trace.
-// ---------------------------------------------------------------------------
-struct Asn1StringLayout { int length; int type; unsigned char *data; long flags; };
-
-static int vb_cbor_head(const unsigned char *p, int avail, int *val, int *hdr) {
-    if (avail < 1) return -1;
-    unsigned char mt = p[0] >> 5, ai = p[0] & 0x1f;
-    if (ai < 24)       { *val = ai; *hdr = 1; }
-    else if (ai == 24) { if (avail < 2) return -1; *val = p[1]; *hdr = 2; }
-    else if (ai == 25) { if (avail < 3) return -1; *val = (p[1] << 8) | p[2]; *hdr = 3; }
-    else return -1;
-    return mt;
-}
-static int vb_item_len(const unsigned char *p, int avail) {
-    int val, hdr, mt = vb_cbor_head(p, avail, &val, &hdr), i, n, each;
-    if (mt < 0) return 0;
-    switch (mt) {
-    case 0: case 1: return hdr;
-    case 2: case 3: return (hdr + val <= avail) ? hdr + val : 0;
-    case 4: n = hdr; for (i = 0; i < val; i++) { each = vb_item_len(p + n, avail - n); if (!each) return 0; n += each; } return n;
-    case 5: n = hdr; for (i = 0; i < val * 2; i++) { each = vb_item_len(p + n, avail - n); if (!each) return 0; n += each; } return n;
-    default: return 0;
-    }
-}
-static bool vb_is_word(const unsigned char *p, int n) {
-    return (n == 5 && !memcmp(p, "green", 5)) || (n == 6 && !memcmp(p, "orange", 6)) ||
-           (n == 6 && !memcmp(p, "yellow", 6)) || (n == 3 && !memcmp(p, "red", 3));
-}
-// edit buf in place; returns new length, sets *edited if a byte changed.
-static int vb_patch(unsigned char *buf, int len, bool *edited) {
-    int val, hdr, mt = vb_cbor_head(buf, len, &val, &hdr), off, i;
-    *edited = false;
-    if (mt != 5) return len;
-    off = hdr;
-    for (i = 0; i < val; i++) {
-        int kval = 0, khdr, kmt = vb_cbor_head(buf + off, len - off, &kval, &khdr);
-        int vval = 0, vhdr, vmt, vlen, keypos = off;
-        if (kmt < 0) return len;
-        off += khdr;
-        vmt = vb_cbor_head(buf + off, len - off, &vval, &vhdr);
-        if (vmt < 0) return len;
-        if (kmt == 0 && kval == 8 && vmt == 3 && vb_is_word(buf + off + vhdr, vval)) {
-            unsigned char *v = buf + off + vhdr;
-            if (vval == 5 && !memcmp(v, "green", 5)) return len;
-            if (vval >= 5) {
-                int shrink = vval - 5, tail = off + vhdr + vval;
-                memcpy(v, "green", 5);
-                buf[off] = 0x60 | 5;
-                if (shrink) memmove(v + 5, buf + tail, len - tail);
-                *edited = true;
-                return len - shrink;
-            }
-            buf[keypos] = 0x09;                 // "red": hide key 8 -> 9
-            *edited = true;
-            return len;
-        }
-        vlen = vb_item_len(buf + off, len - off);
-        if (!vlen) return len;
-        off += vlen;
-    }
-    return len;
-}
-
-using i2d_oct_t = int (*)(const void *, unsigned char **);
-static i2d_oct_t orig_i2d_oct = nullptr;
-
-static int hooked_i2d_oct(const void *a, unsigned char **out) {
-    auto *s = reinterpret_cast<Asn1StringLayout *>(const_cast<void *>(a));
-    if (s && s->data && s->length > 0 && s->length < 4096) {
-        bool edited = false;
-        int nl = vb_patch(s->data, s->length, &edited);   // edits the parsed copy
-        if (edited) s->length = nl;                        // orig then emits "green"
-    }
-    return orig_i2d_oct(a, out);
-}
-
-static bool install_vb_hook(zygisk::Api *api) {
-    dev_t dev = 0; ino_t ino = 0;
-    if (!find_lib_dev_inode("/libjavacrypto.so", &dev, &ino))
-        return false;
-    api->pltHookRegister(dev, ino, "i2d_ASN1_OCTET_STRING",
-                         reinterpret_cast<void *>(hooked_i2d_oct),
-                         reinterpret_cast<void **>(&orig_i2d_oct));
-    api->pltHookCommit();
-    return orig_i2d_oct != nullptr;
 }
 
 static void set_build_field(JNIEnv *env, jclass build_cls, const char *field_name, const char *val) {
@@ -773,15 +650,8 @@ public:
                   read_exact(fd, &reply, sizeof(reply));
         close(fd);
 
-        // vb_state fallback: install the GOT patch before anything that might
-        // dlclose. If it takes, we must stay resident (the trampoline lives in
-        // this library), so every DLCLOSE below is skipped when vb_hooked_.
-        if (ok && reply.vb_fallback)
-            vb_hooked_ = install_vb_hook(api_);
-
         if (!ok || reply.action == ACTION_NONE || reply.target_mfr[0] == '\0') {
-            if (!vb_hooked_)
-                api_->setOption(zygisk::Option::DLCLOSE_MODULE_LIBRARY);
+            api_->setOption(zygisk::Option::DLCLOSE_MODULE_LIBRARY);
             return;
         }
 
@@ -797,10 +667,8 @@ public:
 
         if (action_ == ACTION_STEALTH_JAVA || action_ == ACTION_STEALTH_SPOOF) {
             // Unload immediately after postAppSpecialize sets Java Build fields
-            // so neither this .so nor libzygisk.so stays in /proc/self/maps -
-            // unless the vb hook is in, in which case we must stay resident.
-            if (!vb_hooked_)
-                api_->setOption(zygisk::Option::DLCLOSE_MODULE_LIBRARY);
+            // so neither this .so nor libzygisk.so stays in /proc/self/maps.
+            api_->setOption(zygisk::Option::DLCLOSE_MODULE_LIBRARY);
             return;
         }
 
@@ -859,7 +727,6 @@ private:
     zygisk::Api *api_ = nullptr;
     JNIEnv *env_ = nullptr;
     uint8_t action_ = ACTION_NONE;
-    bool vb_hooked_ = false;   // the detectable vb_state GOT fallback is in: stay resident
 };
 
 } // namespace

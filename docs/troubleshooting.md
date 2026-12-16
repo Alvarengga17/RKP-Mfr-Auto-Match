@@ -71,7 +71,6 @@ How to use it:
 - **Build first.** The kernel object is built per GKI KMI in CI (GitHub Actions). Flash a build that includes the object for your device's KMI; if there is none, the card shows *no kernel object for this device*.
 - **Load now** runs the loader once (the phone must be booted — the breakpoint address is read from a running `zygote64`). **Unload** removes it. Both are hot; no reboot.
 - **Load at every boot** is off by default. Turn it on only after a manual Load has worked, so a faulty object can never bootloop the phone — a reboot always comes up with the object not loaded unless you opted in.
-- **Zygisk fallback (detectable)** is for devices with no matching kernel object: it patches Duck in userspace instead. That path writes a GOT entry Duck's scan can see, so it runs only while the kernel object is not loaded, and only when you turn it on.
 
 From a shell you can do the same: `su -c 'sh /data/adb/modules/rkp_mfr_auto/rkpvb_lkm.sh load'` (also `status` / `unload`).
 
