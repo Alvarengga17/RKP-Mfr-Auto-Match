@@ -63,13 +63,18 @@ resolve_uid() {
   stat -c '%u' "$_dir" 2>/dev/null
 }
 
-# Breakpoint VA from the helper (reads zygote64's maps). Empty if it cannot.
+# Breakpoint VA from the helper (reads the 64-bit zygote's maps). Empty if it cannot.
 resolve_va() {
   [ -n "$RKPVB_TEST_VA" ] && { printf '%s' "$RKPVB_TEST_VA"; return; }
   _h="$HELPERDIR/$(detect_abi)/rkpvb_va"
   [ -x "$_h" ] || chmod 0755 "$_h" 2>/dev/null
   [ -f "$_h" ] || return 1
-  "$_h" 2>/dev/null
+  # The zygote's /proc/<pid>/comm reads "main", not "zygote64", so resolve the pid
+  # with pidof (which matches the process name) and hand it to the helper. On a ROM
+  # where the 64-bit zygote is just "zygote", that name is tried next.
+  _z=$(pidof zygote64 2>/dev/null); [ -n "$_z" ] || _z=$(pidof zygote 2>/dev/null)
+  _z=${_z%% *}
+  "$_h" $_z 2>/dev/null
 }
 
 cmd_load() {

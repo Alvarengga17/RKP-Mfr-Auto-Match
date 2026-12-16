@@ -37,7 +37,9 @@ static int read_at(int fd, void *buf, size_t n, off_t off)
 	return (r == (ssize_t)n) ? 0 : -1;
 }
 
-// find zygote64's pid by its comm
+// find zygote64's pid by argv[0]. NB: /proc/<pid>/comm for the zygote reads
+// "main" (its main thread's name), not "zygote64", so match cmdline, not comm.
+// Normally the loader passes the pid (from pidof) and this is only a fallback.
 static int find_zygote64(void)
 {
 	DIR *d = opendir("/proc");
@@ -45,18 +47,17 @@ static int find_zygote64(void)
 	int pid = -1;
 	if (!d) return -1;
 	while ((e = readdir(d))) {
-		char path[280], comm[64];
+		char path[280], cmd[64];
 		int fd, n;
 		if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
-		snprintf(path, sizeof(path), "/proc/%s/comm", e->d_name);
+		snprintf(path, sizeof(path), "/proc/%s/cmdline", e->d_name);
 		fd = open(path, O_RDONLY);
 		if (fd < 0) continue;
-		n = read(fd, comm, sizeof(comm) - 1);
+		n = read(fd, cmd, sizeof(cmd) - 1);   // argv[0] is nul-terminated within
 		close(fd);
 		if (n <= 0) continue;
-		comm[n] = '\0';
-		if (n && comm[n - 1] == '\n') comm[n - 1] = '\0';
-		if (!strcmp(comm, "zygote64")) { pid = atoi(e->d_name); break; }
+		cmd[n] = '\0';
+		if (!strcmp(cmd, "zygote64")) { pid = atoi(e->d_name); break; }
 	}
 	closedir(d);
 	return pid;
