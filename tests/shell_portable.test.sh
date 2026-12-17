@@ -35,6 +35,19 @@ entry="5|omk|1|/data/adb/modules/oh_my_keymint"; rest="${entry#*\|}"
 chk "escaped pattern: four fields" '[ "${entry%%\|*}" = 5 ] && [ "${rest%%\|*}" = omk ] && [ "${rest#*\|}" = "1|/data/adb/modules/oh_my_keymint" ]'
 
 # the WebUI must try each manager's BusyBox before Android's sh
+# GNU regex escapes (\b \w \s \d \< \>): Android's grep and sed reject them ("bad regex ... trailing backslash"), so
+# a check using one never matches on the phone. The NyaZygisk status check had a \b. [[:space:]] and friends work.
+for f in module/*.sh; do
+  hits=$(grep -nE '(grep|sed|awk).*\\[bBwWsSd<>]' "$f" | grep -vE '^[0-9]+:[[:space:]]*#')
+  chk "$f: no GNU-only regex escape" '[ -z "$hits" ]'
+  [ -z "$hits" ] || printf '%s\n' "$hits" | sed 's/^/       /'
+done
+# the NyaZygisk check as post-fs-data.sh has it: compiles here and matches the JSON and the plain forms
+NYA=$(grep 'zygote_injected)"' module/post-fs-data.sh | grep 'on|1)' | sed -n "s/.*grep -qiE '\([^']*\)'.*/\1/p" | head -n 1)
+z=$(printf '%s\n' '{"enabled": true}' 'active: yes' 'enabled: 1' 'enabled: 10' 'active: none')
+chk "NyaZygisk check: found in post-fs-data.sh" '[ -n "$NYA" ]'
+chk "NyaZygisk check: matches JSON true, yes and 1, not 10 or none" '[ "$(printf "%s\n" "$z" | grep -ciE "$NYA")" = 3 ]'
+
 for b in /data/adb/ksu/bin/busybox /data/adb/ap/bin/busybox /data/adb/magisk/busybox; do
   chk "WebUI runner knows $b" 'grep -q "SCRIPT_SHELLS = .*\"$b\"" module/webroot/index.html'
 done

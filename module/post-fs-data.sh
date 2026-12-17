@@ -84,7 +84,8 @@ detect_zygisk_backend() {
   # 1. Built-in NyaZygisk in SukiSU Nova (suppresses external providers in memory when enabled)
   if [ -n "$KSUD_BIN" ] && [ ! -f /data/adb/ksu/zygisk.json ] && [ ! -f /data/adb/ksu/bin/folkzygisk ]; then
     zs=$("$KSUD_BIN" zygisk status 2>/dev/null)
-    if printf '%s\n' "$zs" | grep -qiE '"(enabled|fully_active|zygote_injected)"[[:space:]]*:[[:space:]]*true|^[[:space:]]*(enabled|active)[[:space:]]*:[[:space:]]*(true|yes|on|1)\b'; then
+    # no \b here: Android's grep rejects it ("bad regex ... trailing backslash"), so this check never matched
+    if printf '%s\n' "$zs" | grep -qiE '"(enabled|fully_active|zygote_injected)"[[:space:]]*:[[:space:]]*true|^[[:space:]]*(enabled|active)[[:space:]]*:[[:space:]]*(true|yes|on|1)([^[:alnum:]_]|$)'; then
       echo "NyaZygisk (built-in)"
       return
     fi
