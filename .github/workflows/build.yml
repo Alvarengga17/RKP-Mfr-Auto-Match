@@ -265,6 +265,9 @@ jobs:
             cp "lkm/helper/libs/$abi/rkpvb_va" "module/lkm/helper/$abi/rkpvb_va"
             chmod 755 "module/lkm/helper/$abi/rkpvb_va"
           done
+          # Build.MANUFACTURER's String in zygote64 (rkpvb_jstr_diag_v1.sh): arm64 only
+          cp lkm/helper/libs/arm64-v8a/rkpvb_jstr module/lkm/helper/arm64-v8a/rkpvb_jstr
+          chmod 755 module/lkm/helper/arm64-v8a/rkpvb_jstr
           ls -lhR module/lkm/helper/
 
       - name: Fetch and stage LKM objects + loader
