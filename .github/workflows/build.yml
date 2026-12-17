@@ -87,10 +87,11 @@ jobs:
             echo "::notice::no DDK image for ${{ matrix.kmi }}; shipping without this object"
             exit 0
           fi
-          # KCFLAGS disables one warning that some KMIs' own kernel headers (e.g. android13-5.10
-          # mmzone.h) trip under the GKI -Werror; it is appended, so every other -Werror still bites.
+          # The one warning some KMIs' own headers trip under the GKI -Werror (android13-5.10's
+          # mmzone.h) is switched off in lkm/kernel/Kbuild, where it can follow the module's -Wall
+          # and be skipped on compilers that do not know it (android12-5.10).
           docker run --rm --privileged -v "$PWD/lkm/kernel:/src" -w /src "$IMG" \
-            sh -lc 'make clean >/dev/null 2>&1; CONFIG_KSU=m CC=clang KCFLAGS="-Wno-unused-but-set-variable" make -j"$(nproc)" && llvm-strip -d rkpvb.ko 2>/dev/null; true'
+            sh -lc 'make clean >/dev/null 2>&1; CONFIG_KSU=m CC=clang make -j"$(nproc)" && llvm-strip -d rkpvb.ko 2>/dev/null; true'
           mkdir -p ko
           if [ -f lkm/kernel/rkpvb.ko ]; then
             cp lkm/kernel/rkpvb.ko "ko/${{ matrix.kmi }}.ko"
