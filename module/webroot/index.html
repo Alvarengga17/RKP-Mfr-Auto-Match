@@ -381,7 +381,7 @@
       font-weight: 600;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       text-align: right;
-      word-break: break-all;
+      overflow-wrap: anywhere;
     }
 
     .pill {
@@ -397,8 +397,6 @@
     .pill.warn { background: var(--warn-soft); color: var(--warn); }
     .pill.info { background: var(--info-soft); color: var(--text-muted); }
     .vb-to { color: var(--text-muted); font-weight: 400; margin: 0 4px; }
-    .vb-for { color: var(--text-muted); font-size: 11px; font-weight: 400; margin-left: 4px;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
 
     .app-list {
       display: flex;
@@ -885,7 +883,7 @@
 
       <div id="sbHome" class="sb-card" style="display:none;" role="alert">
         <div class="sb-title" data-i18n="sb.title">StrongBox detected on this phone</div>
-        <div class="sb-body" data-i18n="sb.body">Your phone supports StrongBox (hardware-backed keystore). RKP Manufacturer Auto-Match only matches the manufacturer props to your keybox; it does not provide or fix StrongBox attestation. Detector apps (like Duck Detector) may still show StrongBox in red: this module is not the cause and cannot fix it, because it serves a different purpose. That part depends on your keystore module and the StrongBox keybox it serves.</div>
+        <div class="sb-body" data-i18n="sb.body">Your phone has StrongBox. This module only matches the manufacturer to your keybox and can't fix StrongBox: detectors may still show it in red. That depends on your keystore module and its StrongBox keybox.</div>
         <label class="sb-ack"><input type="checkbox" id="sbAck" /><span data-i18n="sb.ack">I understand.</span></label>
         <button type="button" class="btn-chip danger sb-dismiss" id="sbDismiss" disabled data-i18n="sb.dismiss">Dismiss</button>
       </div>
@@ -1076,19 +1074,19 @@
     <section id="tab-settings" class="tab-panel">
       <div id="sbSettings" class="sb-card" style="display:none;" role="note">
         <div class="sb-title" data-i18n="sb.title">StrongBox detected on this phone</div>
-        <div class="sb-body" data-i18n="sb.bodySettings">Your phone supports StrongBox (hardware-backed keystore). RKP Manufacturer Auto-Match only matches the manufacturer props to your keybox; it does not provide or fix StrongBox attestation. Detector apps may still show StrongBox in red: this module is not the cause and cannot fix it, because it serves a different purpose. That part depends on your keystore module and the StrongBox keybox it serves.</div>
+        <div class="sb-body" data-i18n="sb.bodySettings">Your phone has StrongBox. This module only matches the manufacturer to your keybox and can't fix StrongBox: detectors may still show it in red. That depends on your keystore module and its StrongBox keybox.</div>
       </div>
 
       <div class="card" id="lkmCard">
         <div class="card-title" data-i18n="lkm.title">Green boot state for picked apps (kernel)</div>
-        <div class="setting-desc" data-i18n="lkm.desc"></div>
-        <div class="setting-desc" id="lkmNotNeeded" style="display:none;margin-top:8px;" data-i18n="lkm.notNeeded">Your keybox's RKP certificate records green, or no boot state: there is nothing to warn about, so this is not needed.</div>
+        <div class="setting-desc" data-i18n="lkm.desc">A kernel object shows a green boot state to the apps you pick, via a CPU hardware breakpoint: no code changes for hook scans to find. Nothing else changes.</div>
+        <div class="setting-desc" id="lkmNotNeeded" style="display:none;margin-top:8px;" data-i18n="lkm.notNeeded">Your keybox's RKP certificate records green (or no boot state): nothing to fix.</div>
         <!-- the boot-state switch under each app in the Apps tab: on by default; greyed out and off when the keybox's
              RKP certificate needs nothing (green, no boot state, not an RKP keybox) -->
         <div class="setting-row" style="margin-top:10px;">
           <div>
             <div class="setting-title"><span data-i18n="lkm.perApp">Boot state switch on each app</span> <span id="vbPerAppPill"></span></div>
-            <div class="setting-desc" data-i18n="lkm.perAppDesc">Adds a small Boot state switch under every app in the Apps tab: an app you turn on reads a green boot state, in its own process only. Duck Detector always gets it. Off: only Duck does; your picks are kept.</div>
+            <div class="setting-desc" data-i18n="lkm.perAppDesc">A Boot state switch on each app in Apps: those you turn on read green, in their own process only. Off keeps your picks.</div>
           </div>
           <label class="switch vb" id="vbPerAppSwitch"><input type="checkbox" id="vbPerAppToggle" disabled /><span class="slider"></span></label>
         </div>
@@ -1102,7 +1100,7 @@
         </div>
         <!-- what a module update did with the loaded object (rkpvb_lkm.sh reload, run by the installer), this boot only -->
         <div class="kv-row" id="lkmReloadRow" style="display:none;">
-          <span class="kv-key" data-i18n="lkm.reload">After the update</span>
+          <span class="kv-key" data-i18n="lkm.reload">Last update</span>
           <span class="kv-val" id="lkmReload">-</span>
         </div>
         <div class="kv-row">
@@ -1123,8 +1121,8 @@
         </div>
         <div class="setting-row">
           <div>
-            <div class="setting-title" data-i18n="lkm.mfr">Manufacturer through the kernel</div>
-            <div class="setting-desc" data-i18n="lkm.mfrDesc"></div>
+            <div class="setting-title" data-i18n="lkm.mfr">Manufacturer via kernel</div>
+            <div class="setting-desc" data-i18n="lkm.mfrDesc">While loaded, the kernel sets each app's manufacturer as it starts; Zygisk covers the rest. Off: Zygisk does it all.</div>
           </div>
           <label class="switch"><input type="checkbox" id="lkmMfrToggle" checked /><span class="slider"></span></label>
         </div>
@@ -1149,7 +1147,7 @@
             </div>
             <div style="margin-top:12px;">
               <div class="setting-title" data-i18n="lkm.make.title">Make from the boot image</div>
-              <div class="setting-desc" data-i18n="lkm.make.desc">Reads the kernel in the partition you pick (init_boot holds none: its slot's boot is read), fits the object of its KMI to that exact kernel and loads it.</div>
+              <div class="setting-desc" data-i18n="lkm.make.desc">Reads the kernel from the partition you pick (for init_boot, its slot's boot), fits its KMI's object to that kernel and loads it.</div>
               <div class="manual-row">
                 <select id="lkmPartSel" class="sort-select" style="flex:1;min-width:0;" aria-label="Boot image"></select>
                 <button type="button" class="btn-chip primary" id="lkmMakeBtn" data-i18n="lkm.make.btn">Make &amp; load</button>
@@ -1158,7 +1156,7 @@
           </div>
           <div id="lkmBuildBox" style="display:none;margin-top:12px;">
             <div class="setting-title" data-i18n="lkm.own.title">Other kernels: build your own object</div>
-            <div class="setting-desc" style="margin-top:2px;" data-i18n="lkm.own.desc">For a kernel the module ships no object for (non-GKI or custom): dump this kernel's info, build the object in your GitHub fork, then install it here.</div>
+            <div class="setting-desc" style="margin-top:2px;" data-i18n="lkm.own.desc">No built-in object for this kernel (non-GKI or custom)? Dump its info, build the object in your GitHub fork, then install it here.</div>
             <div class="setting-desc" id="lkmDumpResult" style="display:none;margin-top:6px;"></div>
             <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;">
               <button type="button" class="btn-chip" id="lkmDumpBtn" data-i18n="lkm.own.dump">Dump kernel info</button>
@@ -1519,8 +1517,8 @@
       "card.keybox": "Keybox Check",
       "card.apps": "Detected Apps",
       "sb.title": "StrongBox detected on this phone",
-      "sb.body": "Your phone supports StrongBox (hardware-backed keystore). RKP Manufacturer Auto-Match only matches the manufacturer props to your keybox; it does not provide or fix StrongBox attestation. Detector apps (like Duck Detector) may still show StrongBox in red: this module is not the cause and cannot fix it, because it serves a different purpose. That part depends on your keystore module and the StrongBox keybox it serves.",
-      "sb.bodySettings": "Your phone supports StrongBox (hardware-backed keystore). RKP Manufacturer Auto-Match only matches the manufacturer props to your keybox; it does not provide or fix StrongBox attestation. Detector apps may still show StrongBox in red: this module is not the cause and cannot fix it, because it serves a different purpose. That part depends on your keystore module and the StrongBox keybox it serves.",
+      "sb.body": "Your phone has StrongBox. This module only matches the manufacturer to your keybox and can't fix StrongBox: detectors may still show it in red. That depends on your keystore module and its StrongBox keybox.",
+      "sb.bodySettings": "Your phone has StrongBox. This module only matches the manufacturer to your keybox and can't fix StrongBox: detectors may still show it in red. That depends on your keystore module and its StrongBox keybox.",
       "sb.ack": "I understand.",
       "sb.dismiss": "Dismiss",
       "rec.title": "Recommended modules",
@@ -1649,33 +1647,31 @@
       "kv.rkpMfr": "RKP map[3]",
       "kv.rkpVb": "RKP map[8] boot state",
       "vb.none": "not recorded",
-      "vb.forDuck": "for Duck",
-      "vb.forDuckApps": "for Duck + {n} app(s)",
       "vb.hidden": "hidden",
-      "vb.spoofed": "Real boot state: {real}. Duck Detector and the apps you picked see {seen}: the kernel patch rewrites it in their own processes only, {n}× since it loaded. The real value and every other app are unchanged.",
-      "vb.spoofedWait": "Real boot state: {real}. The kernel patch is loaded and Duck Detector and the apps you picked will see {seen} the next time they read the certificate (open them or scan again). The real value and every other app are unchanged.",
-      "vb.note": "This keybox's RKP certificate records the boot state \"{state}\". Google's RKP server signed it in when the phone this key came from was provisioned. Duck Detector checks that signature and, since its 16 Dec 2026 update, warns \"RKP verified boot\" for anything but green. The signed value cannot be changed, so a keybox whose RKP certificate records green, or no boot state, is the clean fix; the kernel patch (Settings) only changes what Duck and the apps you pick read, in their own processes.",
+      "vb.spoofed": "Real: {real}. Picked apps see {seen} ({n}× since load); nothing else changes.",
+      "vb.spoofedWait": "Real: {real}. Picked apps see {seen} on their next read; nothing else changes.",
+      "vb.note": "Your keybox's RKP certificate records \"{state}\", signed by Google, so it can't change. Detectors warn unless green. Fix: a green keybox, or the kernel patch (Settings) for picked apps.",
       "lkm.title": "Green boot state for picked apps (kernel)",
-      "lkm.desc": "A kernel object sets a CPU hardware breakpoint on the threads of the apps you pick (the Boot state switch under each app in the Apps tab), and rewrites the boot state they read to \"green\" — no code or GOT bytes change, so hook scans see nothing. The real device state and every other app are never changed.",
+      "lkm.desc": "A kernel object shows a green boot state to the apps you pick, via a CPU hardware breakpoint: no code changes for hook scans to find. Nothing else changes.",
       "lkm.apps": "Apps",
       "lkm.appsVal": "{n} app(s)",
       "lkm.pick": "Pick apps",
       "lkm.own.title": "Other kernels: build your own object",
-      "lkm.own.desc": "For a kernel the module ships no object for (non-GKI or custom): dump this kernel's info, build the object in your GitHub fork, then install it here.",
+      "lkm.own.desc": "No built-in object for this kernel (non-GKI or custom)? Dump its info, build the object in your GitHub fork, then install it here.",
       "lkm.own.object": "Object",
       "lkm.own.dump": "Dump kernel info",
       "lkm.own.install": "Install a file",
       "lkm.own.remove": "Remove mine",
       "lkm.own.guide": "Guide",
       "lkm.src.builtin": "built in ({kmi})",
-      "lkm.src.builtinPick": "built in ({kmi}, chosen by you)",
+      "lkm.src.builtinPick": "built in ({kmi}, manual)",
       "lkm.src.made": "made from {from} ({kmi})",
       "lkm.src.madeOld": "made from {from} for {for}: this phone now runs {now}, make it again",
       "lkm.src.custom": "yours, built for {rel}",
       "lkm.src.customOld": "yours, built for {rel} — this phone runs {now}: rebuild it",
       "lkm.src.none": "none for this kernel ({rel})",
       "lkm.dump.ok": "Saved {file} to Download. Upload it to custom-lkm/ in your fork (see the Guide).",
-      "lkm.dump.builtin": "Saved {file}. This kernel already has a built-in object, so you only need your own for a custom build.",
+      "lkm.dump.builtin": "Saved {file}. This kernel has a built-in object; you need your own only for a custom build.",
       "lkm.dump.blocked": "Saved {file}, but this kernel cannot load an object like this: {why}.",
       "lkm.dump.failed": "Could not write the kernel info to Download",
       "lkm.dump.toast": "Saved {file} to Download",
@@ -1702,7 +1698,7 @@
       "lkm.kmi.setAuto": "KMI: detected from the kernel's name again",
       "lkm.kmi.failed": "Could not set the KMI",
       "lkm.make.title": "Make from the boot image",
-      "lkm.make.desc": "Reads the kernel in the partition you pick (init_boot holds none: its slot's boot is read), fits the object of its KMI to that exact kernel and loads it.",
+      "lkm.make.desc": "Reads the kernel from the partition you pick (for init_boot, its slot's boot), fits its KMI's object to that kernel and loads it.",
       "lkm.make.btn": "Make & load",
       "lkm.make.active": "{part} (active slot)",
       "lkm.make.noPart": "No boot partition found",
@@ -1752,25 +1748,25 @@
       "lkm.hotUnload": "Hot unload",
       "lkm.loading": "Loading…",
       "lkm.unloading": "Unloading…",
-      "lkm.st.stillLoaded": "still loaded: unloading did not work",
-      "lkm.reload": "After the update",
-      "lkm.rl.same": "kept in: the update did not change the object",
-      "lkm.rl.reloaded": "the update's object went in, no reboot",
-      "lkm.rl.keptOld": "the update's object did not load: the previous one stays in",
-      "lkm.rl.failed": "the update's object did not load, and the patch is off: tap Hot load",
-      "lkm.rl.notLive": "the update's files did not go live: reboot to finish it",
+      "lkm.st.stillLoaded": "still loaded (unload failed)",
+      "lkm.reload": "Last update",
+      "lkm.rl.same": "unchanged, kept",
+      "lkm.rl.reloaded": "reloaded, no reboot",
+      "lkm.rl.keptOld": "new one failed, old kept",
+      "lkm.rl.failed": "failed, now off",
+      "lkm.rl.notLive": "reboot to finish",
       "lkm.auto": "Load at every boot",
-      "lkm.autoDesc": "Off by default. Turn on only after a Hot load has worked. If a boot ever dies while loading the object, the next boot skips it and turns this off, so it cannot bootloop the phone.",
+      "lkm.autoDesc": "Turn on after a Hot load works. A boot that dies while loading turns this off, so it cannot bootloop.",
       "lkm.boot": "At last boot",
       "lkm.manage": "Kernel patch settings",
-      "lkm.notNeeded": "Your keybox's RKP certificate records green, or no boot state: there is nothing to warn about, so this is not needed.",
+      "lkm.notNeeded": "Your keybox's RKP certificate records green (or no boot state): nothing to fix.",
       "lkm.notNeededNoRkp": "Your keybox has no RKP certificate, so it records no boot state to warn about: this is not needed.",
       "lkm.perApp": "Boot state switch on each app",
-      "lkm.perAppDesc": "Adds a small Boot state switch under every app in the Apps tab: an app you turn on reads a green boot state, in its own process only. Duck Detector always gets it. Off: only Duck does; your picks are kept.",
+      "lkm.perAppDesc": "A Boot state switch on each app in Apps: those you turn on read green, in their own process only. Off keeps your picks.",
       "apps.vbPick": "Boot state",
       "apps.count.vbMore": " · boot state: {v} + Duck",
       "toast.vbSwitchOn": "Boot state switches on: your picked apps get it again",
-      "toast.vbSwitchOff": "Boot state switches off: only Duck Detector gets the green boot state",
+      "toast.vbSwitchOff": "Boot state switches off; your picks are kept",
       "toast.vbSwitchFailed": "Could not change the Boot state switch",
       "lkm.st.loaded": "loaded (kernel breakpoint)",
       "lkm.st.loadedInsmod": "loaded via insmod",
@@ -1791,8 +1787,8 @@
       "toast.lkmUnloaded": "Boot-state patch unloaded",
       "toast.lkmAuto": "Load at boot turned on",
       "toast.lkmAutoOff": "Load at boot turned off",
-      "lkm.mfr": "Manufacturer through the kernel",
-      "lkm.mfrDesc": "While the kernel patch is loaded, it also gives each app the keybox's manufacturer as the app starts, so Zygisk does not have to. Apps the kernel cannot cover stay with Zygisk, which stays loaded as the fallback. Off: Zygisk does all of it.",
+      "lkm.mfr": "Manufacturer via kernel",
+      "lkm.mfrDesc": "While loaded, the kernel sets each app's manufacturer as it starts; Zygisk covers the rest. Off: Zygisk does it all.",
       "toast.lkmMfrOn": "The kernel takes over the manufacturer where it can",
       "toast.lkmMfrOff": "Zygisk does the manufacturer again",
       "kv.attestMfr": "Attestation ID manufacturer",
@@ -1803,28 +1799,28 @@
       "mode.zygisk": "Zygisk",
       "mode.lkm": "LKM",
       "mode.zygiskNotRequired": "LKM used, Zygisk not required",
-      "mode.zygiskFallback": "fallback for {z} apps",
-      "mode.note.lkmAll": "The kernel object does everything this phone needs. Your keybox and this phone are both {mfr}, so no app needs another manufacturer.",
-      "mode.note.kernelZ": "The kernel object gives {k} apps the keybox's manufacturer as they start. {z} still need Zygisk (the camera fix, Android 17 detectors, or a value of another length).",
+      "mode.zygiskFallback": "{z} apps",
+      "mode.note.lkmAll": "The kernel does it all; keybox and phone are both {mfr}.",
+      "mode.note.kernelZ": "Kernel: {k} apps. Zygisk: {z} (camera fix, Android 17, longer values).",
       "banner.activeLkm.title": "Active via LKM ({mfr})",
-      "banner.activeLkm.desc": "The kernel object does the work; Zygisk is not required.",
-      "banner.activeLkm.descZ": "The kernel object does the work; Zygisk covers the {z} apps it cannot.",
-      "mode.note.lkmOff": "This install runs without Zygisk, on the kernel patch alone, and the kernel patch is not loaded. Hot load it, or reboot: it loads at boot.",
+      "banner.activeLkm.desc": "The kernel does the work; Zygisk not required.",
+      "banner.activeLkm.descZ": "The kernel does the work; Zygisk covers {z} apps.",
+      "mode.note.lkmOff": "No Zygisk, and the kernel patch isn't loaded: Hot load it, or reboot.",
       "banner.lkmOff.title": "Kernel patch not loaded",
-      "banner.lkmOff.desc": "This install runs without Zygisk, on the kernel patch alone. Hot load it in Settings, or reboot: it loads at boot.",
-      "banner.activeLkm.descNoZ": "The kernel object does the work; {z} apps would need Zygisk, which this phone does not have.",
-      "mode.note.notNeeded": "Your keybox and this phone are both {mfr}, so no app needs another manufacturer.",
-      "mode.note.kernel": "The kernel object gives {k} apps the keybox's manufacturer as they start.",
-      "mode.note.kernelNoZygisk": "{k} apps get it from the kernel object. {z} need Zygisk, which is not running, so they keep the phone's own manufacturer.",
-      "mode.note.test": "An mfr-test is running on one app. Run sync, or reboot, to go back.",
-      "mode.note.off": "Neither Zygisk nor the kernel object is running, so apps read the phone's own manufacturer.",
-      "mode.why.notLoaded": "The kernel patch is not loaded. Load it and the kernel object takes over from Zygisk.",
-      "mode.why.noObject": "This kernel has no kernel object, so Zygisk does it.",
-      "mode.why.switchedOff": "Manufacturer through the kernel is switched off in Settings.",
-      "mode.why.notFound": "The kernel object could not find Build's manufacturer in zygote, so Zygisk does it.",
-      "mode.why.syncing": "Zygote just started: the kernel object takes over again within a minute.",
-      "mode.why.oldObject": "The loaded kernel object is older than the module. Load it again to use the kernel.",
-      "mode.why.other": "The kernel object cannot take over right now ({why}), so Zygisk does it.",
+      "banner.lkmOff.desc": "No Zygisk here: Hot load the kernel patch in Settings, or reboot.",
+      "banner.activeLkm.descNoZ": "The kernel does the work; {z} apps would need Zygisk.",
+      "mode.note.notNeeded": "Keybox and phone are both {mfr}: nothing to change.",
+      "mode.note.kernel": "The kernel sets the manufacturer for {k} apps.",
+      "mode.note.kernelNoZygisk": "Kernel: {k} apps. {z} need Zygisk, which isn't installed.",
+      "mode.note.test": "mfr-test running on one app; sync to end it.",
+      "mode.note.off": "Neither Zygisk nor the kernel patch is running.",
+      "mode.why.notLoaded": "Kernel patch not loaded: load it to switch to LKM.",
+      "mode.why.noObject": "No kernel object for this kernel.",
+      "mode.why.switchedOff": "Manufacturer via kernel is off in Settings.",
+      "mode.why.notFound": "The kernel couldn't find Build's manufacturer in zygote.",
+      "mode.why.syncing": "Zygote restarted; the kernel takes over within a minute.",
+      "mode.why.oldObject": "The loaded kernel object is outdated: load it again.",
+      "mode.why.other": "The kernel can't take over now ({why}).",
       "kv.keystoreModule": "Keystore module",
       "kv.path": "Path",
       "common.none": "(none)",
@@ -2015,8 +2011,8 @@
       "card.keybox": "密钥库检查",
       "card.apps": "检测到的应用",
       "sb.title": "检测到本机支持 StrongBox",
-      "sb.body": "你的手机支持 StrongBox（硬件级密钥库）。RKP Manufacturer Auto-Match 只负责让厂商属性与你的 keybox 保持一致，并不提供或修复 StrongBox 认证。检测器应用（如 Duck Detector）仍可能把 StrongBox 显示为红色：原因不在本模块，本模块用途不同，也无法修复。这取决于你的密钥库模块及其提供的 StrongBox keybox。",
-      "sb.bodySettings": "你的手机支持 StrongBox（硬件级密钥库）。RKP Manufacturer Auto-Match 只负责让厂商属性与你的 keybox 保持一致，并不提供或修复 StrongBox 认证。检测器应用仍可能把 StrongBox 显示为红色：原因不在本模块，本模块用途不同，也无法修复。这取决于你的密钥库模块及其提供的 StrongBox keybox。",
+      "sb.body": "你的手机支持 StrongBox。本模块只让制造商与 keybox 一致，无法修复 StrongBox：检测器仍可能把它显示为红色。这取决于你的密钥库模块及其 StrongBox keybox。",
+      "sb.bodySettings": "你的手机支持 StrongBox。本模块只让制造商与 keybox 一致，无法修复 StrongBox：检测器仍可能把它显示为红色。这取决于你的密钥库模块及其 StrongBox keybox。",
       "sb.ack": "我已了解。",
       "sb.dismiss": "关闭提示",
       "rec.title": "推荐模块",
@@ -2145,33 +2141,31 @@
       "kv.rkpMfr": "RKP map[3]",
       "kv.rkpVb": "RKP map[8] 启动状态",
       "vb.none": "未记录",
-      "vb.forDuck": "仅 Duck",
-      "vb.forDuckApps": "Duck 及 {n} 个应用",
       "vb.hidden": "已隐藏",
-      "vb.spoofed": "真实启动状态：{real}。Duck Detector 及你选择的应用看到的是 {seen}：内核补丁仅在它们自己的进程内改写它，加载以来已改写 {n} 次。真实值和其他所有应用都不受影响。",
-      "vb.spoofedWait": "真实启动状态：{real}。内核补丁已加载，Duck Detector 及你选择的应用下次读取证书时（打开它们或重新扫描）将看到 {seen}。真实值和其他所有应用都不受影响。",
-      "vb.note": "此密钥库的 RKP 证书记录的启动状态为“{state}”。这是该密钥所属手机在配置时由 Google 的 RKP 服务器签入证书的。Duck Detector 会校验该签名，并自 2026 年 12 月 16 日的更新起，对非 green 的值显示“RKP verified boot”警告。已签名的值无法被修改，记录为 green（或未记录启动状态）的密钥库才是干净的解决方案；内核补丁（设置）只改变 Duck 及你选择的应用在自身进程内读到的值。",
+      "vb.spoofed": "真实：{real}。所选应用看到 {seen}（加载后 {n} 次）；其他不变。",
+      "vb.spoofedWait": "真实：{real}。所选应用下次读取时看到 {seen}；其他不变。",
+      "vb.note": "你的 keybox 的 RKP 证书记录为“{state}”，由 Google 签名，无法更改。非 green 时检测器会警告。解决：使用 green 的 keybox，或在设置中为所选应用启用内核补丁。",
       "lkm.title": "为所选应用伪装启动状态（内核）",
-      "lkm.desc": "内核模块在你选择的应用（应用页中每个应用下方的启动状态开关）的线程上设置 CPU 硬件断点，把它们读到的启动状态改写为“green”——不改动任何代码或 GOT 字节，因此 hook 扫描无法发现。设备的真实状态和其他所有应用都不会被改变。",
+      "lkm.desc": "内核对象借助 CPU 硬件断点，让你选择的应用看到 green 启动状态：不改代码，hook 扫描无从发现。其他一切不变。",
       "lkm.apps": "应用",
       "lkm.appsVal": "{n} 个应用",
       "lkm.pick": "选择应用",
       "lkm.own.title": "其他内核：自行构建对象",
-      "lkm.own.desc": "适用于模块未附带对象的内核（非 GKI 或自定义内核）：导出此内核的信息，在你的 GitHub 分叉中构建对象，然后在此安装。",
+      "lkm.own.desc": "此内核（非 GKI 或自定义）没有内置对象？导出其信息，在你的 GitHub 分叉中构建对象，然后在此安装。",
       "lkm.own.object": "对象",
       "lkm.own.dump": "导出内核信息",
       "lkm.own.install": "安装文件",
       "lkm.own.remove": "移除我的对象",
       "lkm.own.guide": "指南",
       "lkm.src.builtin": "内置（{kmi}）",
-      "lkm.src.builtinPick": "内置（{kmi}，由你选择）",
+      "lkm.src.builtinPick": "内置（{kmi}，手动）",
       "lkm.src.made": "由 {from} 制作（{kmi}）",
       "lkm.src.madeOld": "由 {from} 为 {for} 制作：此手机现在运行 {now}，请重新制作",
       "lkm.src.custom": "你自己的，为 {rel} 构建",
       "lkm.src.customOld": "你自己的，为 {rel} 构建——此手机运行 {now}：请重新构建",
       "lkm.src.none": "此内核（{rel}）没有对象",
       "lkm.dump.ok": "已将 {file} 保存到下载目录。请上传到你分叉中的 custom-lkm/（见指南）。",
-      "lkm.dump.builtin": "已保存 {file}。此内核已有内置对象，只有自定义构建才需要你自己的对象。",
+      "lkm.dump.builtin": "已保存 {file}。此内核已有内置对象；只有自定义构建才需要你自己的对象。",
       "lkm.dump.blocked": "已保存 {file}，但此内核无法加载此类对象：{why}。",
       "lkm.dump.failed": "无法将内核信息写入下载目录",
       "lkm.dump.toast": "已将 {file} 保存到下载目录",
@@ -2198,7 +2192,7 @@
       "lkm.kmi.setAuto": "KMI：重新从内核名称识别",
       "lkm.kmi.failed": "无法设置 KMI",
       "lkm.make.title": "从启动镜像制作",
-      "lkm.make.desc": "读取你所选分区中的内核（init_boot 中没有内核：改为读取同一槽位的 boot），把对应 KMI 的对象适配到该内核并加载。",
+      "lkm.make.desc": "从你选择的分区读取内核（init_boot 则读取其槽位的 boot），为该内核适配其 KMI 的对象并加载。",
       "lkm.make.btn": "制作并加载",
       "lkm.make.active": "{part}（当前槽位）",
       "lkm.make.noPart": "未找到启动分区",
@@ -2248,25 +2242,25 @@
       "lkm.hotUnload": "热卸载",
       "lkm.loading": "正在加载…",
       "lkm.unloading": "正在卸载…",
-      "lkm.st.stillLoaded": "仍已加载：卸载没有成功",
-      "lkm.reload": "更新之后",
-      "lkm.rl.same": "保持加载：更新没有改变内核对象",
-      "lkm.rl.reloaded": "已换上更新中的内核对象，无需重启",
-      "lkm.rl.keptOld": "更新中的内核对象无法加载：之前的仍在使用",
-      "lkm.rl.failed": "更新中的内核对象无法加载，补丁已关闭：请点“热加载”",
-      "lkm.rl.notLive": "更新的文件没有生效：重启以完成更新",
+      "lkm.st.stillLoaded": "仍已加载（卸载失败）",
+      "lkm.reload": "上次更新",
+      "lkm.rl.same": "未变化，保留",
+      "lkm.rl.reloaded": "已重新加载，无需重启",
+      "lkm.rl.keptOld": "新的失败，保留旧的",
+      "lkm.rl.failed": "失败，已关闭",
+      "lkm.rl.notLive": "重启以完成",
       "lkm.auto": "每次开机加载",
-      "lkm.autoDesc": "默认关闭。请仅在“热加载”成功后开启。若某次开机在加载对象时崩溃，下次开机会跳过加载并自动关闭此选项，因此不会导致手机 bootloop。",
+      "lkm.autoDesc": "热加载成功后再开启。若开机加载时崩溃，会自动关闭此项，不会 bootloop。",
       "lkm.boot": "上次开机",
       "lkm.manage": "内核补丁设置",
-      "lkm.notNeeded": "你的密钥库 RKP 证书记录为 green，或未记录启动状态：不会因此出现警告，因此无需此功能。",
+      "lkm.notNeeded": "你的 keybox 的 RKP 证书记录为 green（或未记录启动状态）：无需修复。",
       "lkm.notNeededNoRkp": "你的密钥库没有 RKP 证书，因此没有会引起警告的启动状态：无需此功能。",
       "lkm.perApp": "每个应用的启动状态开关",
-      "lkm.perAppDesc": "在应用页每个应用下方添加一个小的启动状态开关：开启的应用读到 green 启动状态，仅在其自身进程内。Duck Detector 始终获得。关闭：只有 Duck 获得；你的选择会保留。",
+      "lkm.perAppDesc": "在应用页每个应用下方添加启动状态开关：开启的应用在自身进程内读到 green。关闭时保留你的选择。",
       "apps.vbPick": "启动状态",
       "apps.count.vbMore": " · 启动状态：{v} 个 + Duck",
       "toast.vbSwitchOn": "启动状态开关已开启：你选择的应用重新获得它",
-      "toast.vbSwitchOff": "启动状态开关已关闭：只有 Duck Detector 获得绿色启动状态",
+      "toast.vbSwitchOff": "启动状态开关已关闭；你的选择已保留",
       "toast.vbSwitchFailed": "无法更改启动状态开关",
       "lkm.st.loaded": "已加载（内核断点）",
       "lkm.st.loadedInsmod": "已通过 insmod 加载",
@@ -2287,8 +2281,8 @@
       "toast.lkmUnloaded": "已卸载启动状态补丁",
       "toast.lkmAuto": "已开启开机加载",
       "toast.lkmAutoOff": "已关闭开机加载",
-      "lkm.mfr": "通过内核设置制造商",
-      "lkm.mfrDesc": "内核补丁加载期间，它还会在每个应用启动时给它 keybox 的制造商，这样就不需要 Zygisk。内核无法覆盖的应用仍由 Zygisk 处理，Zygisk 保持加载作为后备。关闭：全部由 Zygisk 处理。",
+      "lkm.mfr": "内核设置制造商",
+      "lkm.mfrDesc": "加载后，内核在每个应用启动时设置其制造商；其余由 Zygisk 处理。关闭：全部由 Zygisk 处理。",
       "toast.lkmMfrOn": "内核会在可能时接管制造商",
       "toast.lkmMfrOff": "制造商重新由 Zygisk 处理",
       "kv.attestMfr": "认证 ID 厂商",
@@ -2299,28 +2293,28 @@
       "mode.zygisk": "Zygisk",
       "mode.lkm": "LKM",
       "mode.zygiskNotRequired": "使用 LKM，无需 Zygisk",
-      "mode.zygiskFallback": "{z} 个应用的后备",
-      "mode.note.lkmAll": "内核对象完成了这台手机所需的一切。你的 keybox 和这台手机都是 {mfr}，没有应用需要换制造商。",
-      "mode.note.kernelZ": "内核对象在 {k} 个应用启动时给它们 keybox 的制造商。另有 {z} 个仍需要 Zygisk（相机修复、Android 17 检测器，或长度不同的值）。",
+      "mode.zygiskFallback": "{z} 个应用",
+      "mode.note.lkmAll": "内核完成全部工作；keybox 和手机都是 {mfr}。",
+      "mode.note.kernelZ": "内核：{k} 个应用。Zygisk：{z} 个（相机修复、Android 17、较长的值）。",
       "banner.activeLkm.title": "已生效：LKM（{mfr}）",
-      "banner.activeLkm.desc": "由内核对象完成工作，无需 Zygisk。",
-      "banner.activeLkm.descZ": "由内核对象完成工作；它无法覆盖的 {z} 个应用由 Zygisk 处理。",
-      "mode.note.lkmOff": "此安装没有 Zygisk，仅依靠内核补丁运行，而内核补丁未加载。请热加载它，或重启：它会在开机时加载。",
+      "banner.activeLkm.desc": "由内核完成工作；无需 Zygisk。",
+      "banner.activeLkm.descZ": "由内核完成工作；Zygisk 处理 {z} 个应用。",
+      "mode.note.lkmOff": "没有 Zygisk，内核补丁也未加载：请热加载或重启。",
       "banner.lkmOff.title": "内核补丁未加载",
-      "banner.lkmOff.desc": "此安装没有 Zygisk，仅依靠内核补丁运行。请在设置中热加载它，或重启：它会在开机时加载。",
-      "banner.activeLkm.descNoZ": "由内核对象完成工作；另有 {z} 个应用需要 Zygisk，但这台手机没有。",
-      "mode.note.notNeeded": "你的 keybox 和这台手机都是 {mfr}，没有应用需要换制造商。",
-      "mode.note.kernel": "内核对象在 {k} 个应用启动时给它们 keybox 的制造商。",
-      "mode.note.kernelNoZygisk": "{k} 个应用由内核对象处理。另外 {z} 个需要 Zygisk，但它未运行，这些应用保持手机自己的制造商。",
-      "mode.note.test": "一个应用正在进行 mfr-test。运行 sync 或重启即可恢复。",
-      "mode.note.off": "Zygisk 和内核对象都未运行，应用读取的是手机自己的制造商。",
-      "mode.why.notLoaded": "内核补丁未加载。加载后，内核对象会接替 Zygisk。",
-      "mode.why.noObject": "此内核没有内核对象，所以由 Zygisk 处理。",
-      "mode.why.switchedOff": "“通过内核设置制造商”已在设置中关闭。",
-      "mode.why.notFound": "内核对象没能在 zygote 中找到 Build 的制造商，所以由 Zygisk 处理。",
-      "mode.why.syncing": "Zygote 刚刚启动：内核对象会在一分钟内重新接管。",
-      "mode.why.oldObject": "已加载的内核对象比模块旧。重新加载即可使用内核。",
-      "mode.why.other": "内核对象目前无法接管（{why}），所以由 Zygisk 处理。",
+      "banner.lkmOff.desc": "没有 Zygisk：请在设置中热加载内核补丁，或重启。",
+      "banner.activeLkm.descNoZ": "由内核完成工作；{z} 个应用需要 Zygisk。",
+      "mode.note.notNeeded": "keybox 和手机都是 {mfr}：无需更改。",
+      "mode.note.kernel": "内核为 {k} 个应用设置制造商。",
+      "mode.note.kernelNoZygisk": "内核：{k} 个应用。{z} 个需要 Zygisk，但未安装。",
+      "mode.note.test": "一个应用正在 mfr-test；运行 sync 结束。",
+      "mode.note.off": "Zygisk 和内核补丁都未运行。",
+      "mode.why.notLoaded": "内核补丁未加载：加载后切换到 LKM。",
+      "mode.why.noObject": "此内核没有内核对象。",
+      "mode.why.switchedOff": "“内核设置制造商”已在设置中关闭。",
+      "mode.why.notFound": "内核未在 zygote 中找到 Build 的制造商。",
+      "mode.why.syncing": "Zygote 已重启；内核将在一分钟内接管。",
+      "mode.why.oldObject": "已加载的内核对象过旧：请重新加载。",
+      "mode.why.other": "内核目前无法接管（{why}）。",
       "kv.keystoreModule": "密钥库模块",
       "kv.path": "路径",
       "common.none": "（无）",
@@ -4612,12 +4606,11 @@
     }
     var real = '<span class="pill ' + (vbReal === "green" ? "ok" : "warn") + '">' + escapeHtml(vbReal) + "</span>";
     if (vbReal === "green") { el.innerHTML = real; note.style.display = "none"; return; }
-    // Not green. With the kernel patch loaded Duck reads green ("red" has no room: key 8 is hidden instead).
+    // Not green. With the kernel patch loaded the picked apps read green ("red" has no room: key 8 is hidden instead).
     var spoofed = lkmSt.STATE === "loaded";
     var seen = vbReal === "red" ? t("vb.hidden") : "green";
     el.innerHTML = spoofed
-      ? real + '<span class="vb-to">&rarr;</span><span class="pill ok">' + escapeHtml(seen) + '</span><span class="vb-for">' +
-        escapeHtml((parseInt(lkmSt.APPS || "0", 10) || 0) > 0 ? t("vb.forDuckApps", { n: parseInt(lkmSt.APPS, 10) }) : t("vb.forDuck")) + "</span>"
+      ? real + '<span class="vb-to">&rarr;</span><span class="pill ok">' + escapeHtml(seen) + "</span>"
       : real;
     var n = parseInt(lkmSt.PATCHED || "", 10);
     dyn(document.getElementById("vbNoteText")).textContent = !spoofed ? t("vb.note", { state: vbReal })
