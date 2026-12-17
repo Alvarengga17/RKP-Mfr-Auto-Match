@@ -41,6 +41,7 @@ Found a problem? In the WebUI open **Settings > Report Issue**. If a keystore en
 | [WebUI](docs/webui.md) | Home, Apps and Settings tabs |
 | [Notes](docs/notes.md) | Pixel Camera, strict banking / UPI apps |
 | [Troubleshooting](docs/troubleshooting.md) | Every error code in the WebUI, what it means and what to do |
+| [Your own rkpvb.ko](docs/custom-lkm.md) | Build the boot-state kernel object for a non-GKI or custom kernel in your fork |
 | [Roadmap](docs/roadmap.md) | What is planned and why |
 
 ## Recommended pair

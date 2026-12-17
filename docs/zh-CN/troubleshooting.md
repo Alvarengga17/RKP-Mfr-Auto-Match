@@ -9,7 +9,7 @@ WebUI 中的每个错误都有一个代码。错误提示会在末尾显示它�
 | 代码 | 范围 |
 | --- | --- |
 | [应用在更改后无法使用](#app-broke) | 银行应用崩溃或 RCS 失效——重装即可修复 |
-| [RKP-01 至 RKP-08](#rkp-01) | 首页状态横幅与密钥库卡片 |
+| [RKP-01 至 RKP-09](#rkp-01) | 首页状态横幅与密钥库卡片，内核补丁 |
 | [UPD-01 至 UPD-09](#upd-01) | 更新本模块（设置 > 更新） |
 | [ADD-01 至 ADD-08](#add-01) | 安装 Oh My Keymint WebUI 插件（首页 > 推荐模块） |
 | [SET-01 至 SET-06](#set-01) | 保存设置、应用列表、立即应用与备份 |
@@ -81,8 +81,9 @@ WebUI 中的每个错误都有一个代码。错误提示会在末尾显示它�
 | 已加载 | `loaded`、`loaded-insmod` | 已生效。`insmod` 表示随附的 lkmloader 失败，改用普通 `insmod` 成功。 |
 | 未加载 | `off` | 未加载（开机后从未加载、已卸载，或未开启开机加载）。 |
 | 未安装 Duck Detector，所选应用也均未安装 | `no-duck` | 在 `packages.list`（对 Duck 还包括其数据目录）中既未找到 Duck 的 uid，也未找到任何所选应用的 uid。 |
-| 无法识别此内核的 KMI | `no-kmi` | `uname -r` 中没有 `androidNN-X.Y` 部分（不是 GKI 内核）。 |
-| 没有适配此设备的内核对象 | `no-ko` | 此构建中没有适配你 KMI 的对象。 |
+| 无法识别此内核的 KMI | `no-kmi` | `uname -r` 中没有 `androidNN-X.Y` 部分（不是 GKI 内核）：[自行构建对象](custom-lkm.md)。 |
+| 没有适配此设备的内核对象 | `no-ko` | 此构建中没有适配你 KMI 的对象：[自行构建对象](custom-lkm.md)。 |
+| 你的对象是为其他内核构建的 | `custom-mismatch` | 自行构建对象后内核已变化：[重新构建](custom-lkm.md#内核或-rom-更新之后)。 |
 | 无法读取断点地址 | `no-va` | 未找到 zygote，或其 conscrypt `libcrypto.so`/`libjavacrypto.so` 未导出 `i2d_ASN1_OCTET_STRING`。 |
 | 加载失败 | `load-failed` | 内核拒绝了该对象；请查看 `dmesg \| grep rkpvb`。 |
 | 仍在加载 | `pending` | 开机加载仍在重试。 |
@@ -94,6 +95,9 @@ WebUI 中的每个错误都有一个代码。错误提示会在末尾显示它�
 断点仅作用于 EL0，且只设置在目标应用的线程上；每次命中时，内核对象修补该值（仅在通过 `argv[0]` 核对的进程中），然后以内核处理自身断点的同样方式让线程越过断点，因此应用照常运行。`debug=1`（`rkpvb_lkm.sh load 1`）会把设置断点和每次修补记录到带 `rkpvb:` 前缀的 `dmesg` 中。
 
 在 shell 中也可以做同样的事：`su -c 'sh /data/adb/modules/rkp_mfr_auto/rkpvb_lkm.sh load'`（还有 `status` / `unload` / 手动编辑列表后用 `sync`；`load 1` 输出详细 `dmesg`）。
+
+### RKP-09
+**你自己的内核对象（非 GKI 与自定义内核）。** 对于模块未附带对象的内核，设置中的内核补丁卡片提供 **其他内核：自行构建对象**：**导出内核信息** 把 `rkpvb-kernel-info.txt` 写入下载目录，你的分叉据此在 GitHub 上构建 `rkpvb.ko`，**从下载目录安装** 则取用结果。带此代码的提示来自其中某一步：导出文件无法写入，或下载目录中的文件不是这台手机的 `rkpvb.ko`（未找到、不是内核对象、不是 arm64、不是 `rkpvb`，或为其他内核构建）。完整流程、所有错误以及根本无法加载此类对象的内核：[docs/zh-CN/custom-lkm.md](custom-lkm.md)。
 
 ## 更新（UPD）
 

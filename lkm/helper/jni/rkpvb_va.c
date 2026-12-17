@@ -8,6 +8,9 @@
 //   rkpvb_va                 -> find zygote64, print the symbol VA as hex
 //   rkpvb_va <pid>           -> use this pid's maps instead of zygote64
 //   rkpvb_va --sym <name>    -> resolve a different symbol (default below)
+//   rkpvb_va --ko <file>     -> describe a kernel object: KO_ARCH, KO_NAME and
+//                               KO_VERMAGIC lines, for the loader's install check
+//                               of an object built in a fork (docs/custom-lkm.md)
 //
 // Output: a single hex line on stdout (e.g. 0x7b3a4c1200). Diagnostics go to
 // stderr. Exit non-zero if the library or symbol is not found.
@@ -194,6 +197,66 @@ done:
 	return rc;
 }
 
+// --ko: what the loader checks before it accepts an object built elsewhere.
+// Reads only the ELF header, the section table, .modinfo and the module
+// struct's name; never loads anything. Exit 0 with KO_* lines, 5 if not a
+// 64-bit little-endian relocatable ELF.
+static int ko_info(const char *path)
+{
+	Elf64_Ehdr eh;
+	Elf64_Shdr *sh = NULL;
+	char *shstr = NULL, *info = NULL, name[64] = "", vermagic[256] = "";
+	int fd = open(path, O_RDONLY), i, rc = 5;
+	if (fd < 0) { fprintf(stderr, "rkpvb_va: cannot open %s\n", path); return 5; }
+	if (read_at(fd, &eh, sizeof(eh), 0) || memcmp(eh.e_ident, ELFMAG, SELFMAG) ||
+	    eh.e_ident[EI_CLASS] != ELFCLASS64 || eh.e_ident[EI_DATA] != ELFDATA2LSB ||
+	    eh.e_type != ET_REL || eh.e_shentsize != sizeof(Elf64_Shdr) ||
+	    !eh.e_shnum || eh.e_shnum > 4096 || eh.e_shstrndx >= eh.e_shnum)
+		goto out;
+	sh = calloc(eh.e_shnum, sizeof(*sh));
+	if (!sh || read_at(fd, sh, eh.e_shnum * sizeof(*sh), eh.e_shoff))
+		goto out;
+	if (sh[eh.e_shstrndx].sh_size > (1 << 20))
+		goto out;
+	shstr = calloc(1, sh[eh.e_shstrndx].sh_size + 1);
+	if (!shstr || read_at(fd, shstr, sh[eh.e_shstrndx].sh_size, sh[eh.e_shstrndx].sh_offset))
+		goto out;
+	for (i = 0; i < eh.e_shnum; i++) {
+		const char *sn;
+		if (sh[i].sh_name >= sh[eh.e_shstrndx].sh_size) continue;
+		sn = shstr + sh[i].sh_name;
+		if (!strcmp(sn, ".modinfo") && sh[i].sh_size && sh[i].sh_size < (1 << 16)) {
+			size_t off = 0;
+			info = calloc(1, sh[i].sh_size + 1);
+			if (!info || read_at(fd, info, sh[i].sh_size, sh[i].sh_offset)) { free(info); info = NULL; continue; }
+			while (off < sh[i].sh_size) {          // NUL-separated key=value strings
+				const char *e = info + off;
+				size_t l = strlen(e);
+				if (!strncmp(e, "vermagic=", 9) && !vermagic[0])
+					snprintf(vermagic, sizeof(vermagic), "%s", e + 9);
+				else if (!strncmp(e, "name=", 5) && !name[0])
+					snprintf(name, sizeof(name), "%s", e + 5);
+				off += l + 1;
+			}
+		} else if (!strcmp(sn, ".gnu.linkonce.this_module") && !name[0] && sh[i].sh_size > 24 + 56) {
+			// struct module { enum module_state state; struct list_head list; char name[56]; ... }:
+			// the name sits at offset 24 on every 64-bit kernel; 4.9 has no name= in .modinfo
+			char n[57] = "";
+			if (!read_at(fd, n, 56, sh[i].sh_offset + 24))
+				snprintf(name, sizeof(name), "%s", n);
+		}
+	}
+	printf("KO_ARCH=%s\n", eh.e_machine == EM_AARCH64 ? "aarch64" : "other");
+	printf("KO_NAME=%s\n", name);
+	printf("KO_VERMAGIC=%s\n", vermagic);
+	rc = 0;
+out:
+	if (rc) fprintf(stderr, "rkpvb_va: %s is not a 64-bit kernel object\n", path);
+	free(info); free(shstr); free(sh);
+	close(fd);
+	return rc;
+}
+
 int main(int argc, char **argv)
 {
 	int pid = -1;
@@ -207,6 +270,7 @@ int main(int argc, char **argv)
 	for (i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--sym") && i + 1 < argc) sym = argv[++i];
 		else if (!strcmp(argv[i], "--elf") && i + 1 < argc) elf_only = argv[++i];
+		else if (!strcmp(argv[i], "--ko") && i + 1 < argc) return ko_info(argv[++i]);
 		else pid = atoi(argv[i]);
 	}
 	// self-test: resolve a symbol's st_value straight from an ELF file, no /proc

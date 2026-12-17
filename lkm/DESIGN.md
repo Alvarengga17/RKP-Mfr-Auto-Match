@@ -216,6 +216,24 @@ Objects are built on GitHub-hosted runners (this repo is public):
 Nothing is committed prebuilt; the committed tree carries only sources and
 `module/lkm/ko/.gitkeep`.
 
+### Other kernels (a fork builds its own)
+
+Every other kernel (non-GKI 4.9 to 5.4, custom configs, KMIs newer than the
+module) gets an object built against its own source in the user's fork:
+`rkpvb_lkm.sh dump` writes the kernel's release, compiler, kallsyms-derived
+capabilities and `/proc/config.gz` to Download; `.github/workflows/custom-lkm.yml`
+runs `tools/custom-lkm/build.sh` on it (matching AOSP clang or GCC 4.9, the
+phone's config, `modules_prepare` only, so no symbol CRCs; `UTS_RELEASE` set to
+the phone's `uname -r`); `rkpvb_lkm.sh install` takes the result only when it is
+an arm64 `rkpvb` object whose vermagic starts with that `uname -r`, keeps it in
+`/data/adb/rkp_mfr_auto_lkm/custom.ko`, and refuses to load it again once the
+kernel changes. For those kernels the source compiles from 4.9 on (headers that
+moved in 4.11, `task_work_add`'s bool before 5.10, no `untagged_addr` before
+5.4), hooks through tracepoints (`task_rename`, `sched_process_fork`) when
+kprobes are missing, and refuses to start when `task_struct` fields read back
+inconsistently (`layout_ok`), so a build from the wrong source fails to load
+instead of misbehaving. User guide: `docs/custom-lkm.md`.
+
 ## Credits
 
 Kernel-module loading uses [maxsteeel/lkmloader](https://github.com/maxsteeel/lkmloader),

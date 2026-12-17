@@ -41,6 +41,7 @@
 | [WebUI](docs/zh-CN/webui.md) | 首页、应用、设置标签页 |
 | [说明](docs/zh-CN/notes.md) | Pixel 相机、严格的银行 / UPI 应用 |
 | [故障排查](docs/zh-CN/troubleshooting.md) | WebUI 中每个错误代码的含义与处理方法 |
+| [自行构建 rkpvb.ko](docs/zh-CN/custom-lkm.md) | 在你的分叉中为非 GKI 或自定义内核构建启动状态内核对象 |
 | [路线图](docs/roadmap.md) | 计划内容与原因（英文） |
 
 ## 推荐搭配

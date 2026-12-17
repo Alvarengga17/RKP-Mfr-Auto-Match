@@ -9,9 +9,11 @@
 #      state), listed one package per line in $VB_APPS;
 #   2. compute the runtime VA of i2d_ASN1_OCTET_STRING with the bundled helper
 #      (needs zygote64 to be up, i.e. run this after boot, not at post-fs-data);
-#   3. insmod the per-KMI object through maxsteeel/lkmloader (insmod fallback),
-#      passing bp_addr + duck_uid + apps; or rmmod it. "sync" hands a changed
-#      list to the loaded object, which swaps it live.
+#   3. insmod the object through maxsteeel/lkmloader (insmod fallback), passing
+#      bp_addr + duck_uid + apps; or rmmod it. "sync" hands a changed list to the
+#      loaded object, which swaps it live. The object is the one CI built for
+#      this GKI KMI, or your own, built in a fork for any other kernel (non-GKI
+#      and custom ones; docs/custom-lkm.md) and installed with "install".
 #
 # The kernel object itself also hardcodes Duck's package and re-checks every
 # app's package from the process's own argv[0] before patching (see
@@ -27,6 +29,10 @@
 #   status              RKPVB_* lines: KMI, ko, loaded, rewrites since load, uid, picked apps, load at boot and
 #                       its last result
 #   sync                give the loaded object the current app list (live, no reload); nothing when not loaded
+#   dump                write rkpvb-kernel-info.txt to Download: what a fork needs to build an object for this kernel
+#   install [file]      take your own object (default: the newest rkpvb*.ko in Download) after checking it is an
+#                       arm64 rkpvb object built for exactly this kernel
+#   remove              delete your own object (the built-in one is used again, if there is one)
 #
 # Hot (un)load: load and unload may be run at any time after boot; the object
 # arms Duck's threads at once (and every new one) and a plain unload removes it
@@ -69,6 +75,28 @@ detect_abi() {
     *) echo arm64-v8a ;;
   esac
 }
+
+# Your own object (built in a fork, docs/custom-lkm.md). Outside the module folder so module updates keep it.
+LKMDIR="$ADB_DIR/rkp_mfr_auto_lkm"
+CUSTOM_KO="$LKMDIR/custom.ko"
+DL_DIR="${RKPVB_TEST_DL:-/sdcard/Download}"
+DUMP_NAME="rkpvb-kernel-info.txt"
+
+kernel_release() { printf '%s' "${RKPVB_TEST_RELEASE:-$(uname -r)}"; }
+machine() { printf '%s' "${RKPVB_TEST_MACHINE:-$(uname -m)}"; }
+
+# The bundled helper for this ABI (tests point at a host build).
+run_helper() {
+  _h="${RKPVB_TEST_HELPER:-$HELPERDIR/$(detect_abi)/rkpvb_va}"
+  [ -x "$_h" ] || chmod 0755 "$_h" 2>/dev/null
+  [ -f "$_h" ] || return 1
+  "$_h" "$@"
+}
+
+# KO_ARCH, KO_NAME or KO_VERMAGIC of a kernel object (the helper reads its ELF header and .modinfo, loads nothing).
+ko_get() { run_helper --ko "$1" 2>/dev/null | sed -n "s/^KO_$2=//p" | head -n 1; }
+# The kernel an object was built for: the first word of its vermagic (the fork workflow sets it to the dump's uname -r).
+ko_release() { _v=$(ko_get "$1" VERMAGIC); printf '%s' "${_v%% *}"; }
 
 PROC_MODULES="${RKPVB_TEST_PROC_MODULES:-/proc/modules}"
 PARAMS="${RKPVB_TEST_PARAMS:-/sys/module/$MODNAME/parameters}"
@@ -129,15 +157,27 @@ apps_param() {
 # Breakpoint VA from the helper (reads the 64-bit zygote's maps). Empty if it cannot.
 resolve_va() {
   [ -n "$RKPVB_TEST_VA" ] && { printf '%s' "$RKPVB_TEST_VA"; return; }
-  _h="$HELPERDIR/$(detect_abi)/rkpvb_va"
-  [ -x "$_h" ] || chmod 0755 "$_h" 2>/dev/null
-  [ -f "$_h" ] || return 1
   # The zygote's /proc/<pid>/comm reads "main", not "zygote64", so resolve the pid
   # with pidof (which matches the process name) and hand it to the helper. On a ROM
   # where the 64-bit zygote is just "zygote", that name is tried next.
   _z=$(pidof zygote64 2>/dev/null); [ -n "$_z" ] || _z=$(pidof zygote 2>/dev/null)
   _z=${_z%% *}
-  "$_h" $_z 2>/dev/null
+  run_helper $_z 2>/dev/null
+}
+
+# The object to load: your own when there is one, else the one CI built for this KMI. Sets _ko, or prints the
+# state that stops the load and returns 1. Yours must still be built for the running kernel: after a kernel or ROM
+# update it is not loaded until rebuilt, since a stale struct layout could crash the phone.
+pick_ko() {
+  if [ -f "$CUSTOM_KO" ]; then
+    _ko="$CUSTOM_KO"
+    if [ "$(ko_release "$_ko")" != "$(kernel_release)" ]; then echo "RKPVB_STATE=custom-mismatch"; return 1; fi
+    return 0
+  fi
+  _kmi=$(detect_kmi)
+  if [ -z "$_kmi" ]; then echo "RKPVB_STATE=no-kmi"; return 1; fi
+  _ko="$KODIR/$_kmi.ko"
+  if [ ! -f "$_ko" ]; then echo "RKPVB_STATE=no-ko"; return 1; fi
 }
 
 cmd_load() {
@@ -149,13 +189,12 @@ cmd_load() {
   # nothing to patch: Duck is not installed and no picked app is
   if [ -z "$_uid" ] && [ -z "$_apps" ]; then echo "RKPVB_STATE=no-duck"; return 1; fi
 
-  _kmi=$(detect_kmi)
-  if [ -z "$_kmi" ]; then echo "RKPVB_STATE=no-kmi"; return 1; fi
-  _ko="$KODIR/$_kmi.ko"
-  if [ ! -f "$_ko" ]; then echo "RKPVB_STATE=no-ko"; return 1; fi
+  pick_ko || return 1
 
   _va=$(resolve_va)
   if [ -z "$_va" ]; then echo "RKPVB_STATE=no-va"; return 1; fi
+  # tests: everything up to the insmod itself
+  if [ -n "$RKPVB_TEST_DRYLOAD" ]; then echo "RKPVB_STATE=would-load"; echo "RKPVB_KO=$_ko"; return 0; fi
 
   [ -f "$LOADER" ] && chmod 0755 "$LOADER" 2>/dev/null
   # reload with fresh params if already in
@@ -253,8 +292,21 @@ cmd_unload() {
 cmd_status() {
   _kmi=$(detect_kmi)
   echo "RKPVB_KMI=$_kmi"
-  echo "RKPVB_KO=$KODIR/$_kmi.ko"
+  echo "RKPVB_RELEASE=$(kernel_release)"
   echo "RKPVB_ABI=$(detect_abi)"
+  # which object a load uses: yours (and the kernel it was built for), the built-in one, or none
+  if [ -f "$CUSTOM_KO" ]; then
+    echo "RKPVB_KO=$CUSTOM_KO"
+    echo "RKPVB_SRC=custom"
+    echo "RKPVB_CUSTOM_FOR=$(ko_release "$CUSTOM_KO")"
+    echo "RKPVB_CUSTOM_FROM=$(head -n 1 "$LKMDIR/custom.src" 2>/dev/null)"
+  elif [ -n "$_kmi" ] && [ -f "$KODIR/$_kmi.ko" ]; then
+    echo "RKPVB_KO=$KODIR/$_kmi.ko"
+    echo "RKPVB_SRC=builtin"
+  else
+    echo "RKPVB_KO="
+    echo "RKPVB_SRC=none"
+  fi
   if [ -f "$AUTOFLAG" ]; then echo "RKPVB_AUTO=1"; else echo "RKPVB_AUTO=0"; fi
   if [ -f "$BOOTSTATE" ]; then
     _b=$(head -n 1 "$BOOTSTATE" 2>/dev/null)
@@ -277,6 +329,121 @@ cmd_status() {
   fi
 }
 
+# install [file]: your own object, built in your fork from this phone's dump. It has to be an arm64 kernel object
+# named rkpvb whose vermagic starts with this kernel's release: the fork workflow sets that from the dump, so an
+# object built for another phone or an older kernel is refused here instead of being loaded.
+cmd_install() {
+  _f="$1"
+  [ -n "$_f" ] || _f=$(ls -t "$DL_DIR"/rkpvb*.ko 2>/dev/null | head -n 1)
+  if [ -z "$_f" ] || [ ! -f "$_f" ]; then echo "RKPVB_INSTALL=no-file"; return 1; fi
+  echo "RKPVB_INSTALL_FILE=${_f##*/}"
+  _arch=$(ko_get "$_f" ARCH)
+  if [ -z "$_arch" ]; then echo "RKPVB_INSTALL=not-ko"; return 1; fi
+  if [ "$_arch" != aarch64 ]; then echo "RKPVB_INSTALL=wrong-arch"; return 1; fi
+  if [ "$(ko_get "$_f" NAME)" != "$MODNAME" ]; then echo "RKPVB_INSTALL=wrong-name"; return 1; fi
+  _for=$(ko_release "$_f")
+  if [ "$_for" != "$(kernel_release)" ]; then echo "RKPVB_INSTALL_FOR=$_for"; echo "RKPVB_INSTALL=wrong-kernel"; return 1; fi
+  mkdir -p "$LKMDIR" && cp -f "$_f" "$CUSTOM_KO.new" && chmod 0600 "$CUSTOM_KO.new" && mv -f "$CUSTOM_KO.new" "$CUSTOM_KO" \
+    || { rm -f "$CUSTOM_KO.new"; echo "RKPVB_INSTALL=copy-failed"; return 1; }
+  echo "${_f##*/}" > "$LKMDIR/custom.src"
+  echo "RKPVB_INSTALL=ok"
+}
+
+cmd_remove() {
+  rm -f "$CUSTOM_KO" "$LKMDIR/custom.src"
+  rmdir "$LKMDIR" 2>/dev/null
+  echo "RKPVB_REMOVE=ok"
+}
+
+# gunzip to stdout with whatever this phone has.
+gz_cat() {
+  for _z in zcat "gzip -dc" "/data/adb/ksu/bin/busybox zcat" "/data/adb/ap/bin/busybox zcat" "/data/adb/magisk/busybox zcat"; do
+    $_z "$1" 2>/dev/null && return 0
+  done
+  return 1
+}
+b64() {
+  for _z in base64 "/data/adb/ksu/bin/busybox base64" "/data/adb/ap/bin/busybox base64" "/data/adb/magisk/busybox base64"; do
+    $_z "$1" 2>/dev/null && return 0
+  done
+  return 1
+}
+prop() { [ -n "$RKPVB_TEST" ] && { printf 'test'; return; }; getprop "$1" 2>/dev/null; }
+
+# dump: one text file in Download with what the fork workflow needs to build an object for this kernel: release,
+# compiler, a few device names to find the source, what the kernel offers the object (from kallsyms, so it holds
+# without a config) and /proc/config.gz as base64 when the kernel has it. Nothing that identifies the phone itself:
+# no serial number, IMEI or accounts. BLOCKERS lists what stops any object from loading here.
+cmd_dump() {
+  _ks="${RKPVB_TEST_KALLSYMS:-/proc/kallsyms}"
+  _cz="${RKPVB_TEST_CONFIGGZ:-/proc/config.gz}"
+  _pm="${RKPVB_TEST_PROC_MODULES:-/proc/modules}"
+  _se="${RKPVB_TEST_SIGENF:-/sys/module/module/parameters/sig_enforce}"
+  mkdir -p "$DL_DIR" 2>/dev/null
+  _out="$DL_DIR/$DUMP_NAME"
+  # the few symbols that decide whether the object can work here (names are listed even with kptr_restrict)
+  _syms=" $(grep -oE ' (register_kprobe|register_user_hw_breakpoint|for_each_kernel_tracepoint|tracepoint_probe_register|module_layout)$' "$_ks" 2>/dev/null | sort -u | tr -d ' ' | tr '\n' ' ')"
+  _has() { case "$_syms" in *" $1 "*) echo y ;; *) echo n ;; esac; }
+  _cfgs=""
+  [ -f "$_cz" ] && _cfgs=$(gz_cat "$_cz" | grep -E '^CONFIG_(MODULES|MODULE_UNLOAD|MODVERSIONS|MODULE_SIG|MODULE_SIG_FORCE|KPROBES|TRACEPOINTS|PERF_EVENTS|HAVE_HW_BREAKPOINT|KALLSYMS|KALLSYMS_ALL|LTO_CLANG|CFI_CLANG|TIMA_LKMAUTH|LOCALVERSION)=')
+  _bl=""
+  [ "$(machine)" = aarch64 ] || _bl="$_bl arch"
+  [ -f "$_pm" ] || _bl="$_bl modules"
+  [ "$(cat "$_se" 2>/dev/null)" = Y ] && _bl="$_bl signed-only"
+  printf '%s\n' "$_cfgs" | grep -q '^CONFIG_TIMA_LKMAUTH=y' && _bl="$_bl lkmauth"
+  if [ "$_syms" != " " ]; then        # a kallsyms we could read: judge from it
+    [ "$(_has register_user_hw_breakpoint)" = y ] || _bl="$_bl hw-breakpoints"
+    if [ "$(_has register_kprobe)" = n ] && { [ "$(_has for_each_kernel_tracepoint)" = n ] || [ "$(_has tracepoint_probe_register)" = n ]; }; then
+      _bl="$_bl hooks"
+    fi
+  fi
+  _kmi=$(detect_kmi)
+  _builtin=no; [ -n "$_kmi" ] && [ -f "$KODIR/$_kmi.ko" ] && _builtin=yes
+  _donor=$(ls /vendor/lib/modules/*.ko /vendor_dlkm/lib/modules/*.ko /odm/lib/modules/*.ko /system/lib/modules/*.ko 2>/dev/null | head -n 1)
+  {
+    echo "# RKP-Mfr-Auto-Match: this phone's kernel, for building your own rkpvb.ko (docs/custom-lkm.md)."
+    echo "# Upload this file to the custom-lkm folder of your fork. No serial number, IMEI or account is in it."
+    echo "RKPVB_DUMP=1"
+    echo "DATE=$(date '+%Y-%m-%dT%H:%M:%S%z' 2>/dev/null)"
+    echo "MODULE=$(sed -n 's/^version=//p' "$MODDIR/module.prop" 2>/dev/null | head -n 1)"
+    echo "RELEASE=$(kernel_release)"
+    echo "VERSION=$(cat "${RKPVB_TEST_PROCVERSION:-/proc/version}" 2>/dev/null)"
+    echo "MACHINE=$(machine)"
+    echo "KMI=$_kmi"
+    echo "BUILTIN=$_builtin"
+    _m=$(head -n 1 "$ADB_DIR/rkp_mfr_auto.real_mfr" 2>/dev/null); [ -n "$_m" ] || _m=$(prop ro.product.vendor.manufacturer)
+    echo "MANUFACTURER=$_m"
+    _v=$(prop ro.product.vendor.model); [ -n "$_v" ] || _v=$(prop ro.product.model); echo "MODEL=$_v"
+    _v=$(prop ro.product.vendor.device); [ -n "$_v" ] || _v=$(prop ro.product.device); echo "DEVICE=$_v"
+    echo "PLATFORM=$(prop ro.board.platform)"
+    echo "ANDROID=$(prop ro.build.version.release)"
+    echo "SDK=$(prop ro.build.version.sdk)"
+    echo "INCREMENTAL=$(prop ro.vendor.build.version.incremental)"
+    echo "HAS_KPROBES=$(_has register_kprobe)"
+    echo "HAS_TRACEPOINTS=$(_has for_each_kernel_tracepoint)"
+    echo "HAS_HW_BREAKPOINTS=$(_has register_user_hw_breakpoint)"
+    echo "HAS_MODVERSIONS=$(_has module_layout)"
+    echo "SIG_ENFORCE=$(cat "$_se" 2>/dev/null)"
+    echo "DONOR=$_donor"
+    [ -n "$_donor" ] && echo "DONOR_VERMAGIC=$(ko_get "$_donor" VERMAGIC)"
+    printf '%s\n' "$_cfgs" | sed -n 's/^CONFIG_/CFG_/p'
+    echo "BLOCKERS=${_bl# }"
+    if [ -f "$_cz" ] && b64 "$_cz" > "$_out.cfg" 2>/dev/null && [ -s "$_out.cfg" ]; then
+      echo "CONFIG=gzip-base64"
+      echo "-----BEGIN CONFIG-----"
+      cat "$_out.cfg"
+      echo "-----END CONFIG-----"
+    else
+      echo "CONFIG=none"
+    fi
+    rm -f "$_out.cfg"
+  } > "$_out" 2>/dev/null || { echo "RKPVB_DUMP="; return 1; }
+  echo "RKPVB_DUMP=$_out"
+  echo "RKPVB_DUMP_BLOCKERS=${_bl# }"
+  echo "RKPVB_DUMP_BUILTIN=$_builtin"
+  [ -f "$_cz" ] && echo "RKPVB_DUMP_CONFIG=1" || echo "RKPVB_DUMP_CONFIG=0"
+}
+
 case "$1" in
   kmi)    detect_kmi ;;
   va)     resolve_va ;;
@@ -284,7 +451,10 @@ case "$1" in
   boot)   cmd_boot ;;
   unload) cmd_unload ;;
   status) cmd_status ;;
-  sync)   cmd_sync ;;
-  *) echo "usage: rkpvb_lkm.sh kmi|va|load [debug]|boot|unload|status|sync" >&2; exit 2 ;;
+  sync)    cmd_sync ;;
+  dump)    cmd_dump ;;
+  install) cmd_install "$2" ;;
+  remove)  cmd_remove ;;
+  *) echo "usage: rkpvb_lkm.sh kmi|va|load [debug]|boot|unload|status|sync|dump|install [file]|remove" >&2; exit 2 ;;
 esac
 exit 0

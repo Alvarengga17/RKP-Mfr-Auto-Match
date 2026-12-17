@@ -20,3 +20,7 @@ lkm/kernel/.tmp_versions/
 module/lkm/ko/*.ko
 module/lkm/lkmloader
 module/lkm/helper/
+
+# custom-lkm builds run locally (tools/custom-lkm/build.sh)
+.custom-lkm/
+out/

@@ -9,7 +9,7 @@ Still stuck? Turn on the debug log (Settings > Debug Logging), reboot, do what w
 | Codes | Area |
 | --- | --- |
 | [App stopped working after a change](#app-broke) | A banking app crashes, or RCS stops — a reinstall fixes it |
-| [RKP-01 to RKP-08](#rkp-01) | Status banner and Keybox card on Home |
+| [RKP-01 to RKP-09](#rkp-01) | Status banner and Keybox card on Home, the kernel patch |
 | [UPD-01 to UPD-09](#upd-01) | Updating this module (Settings > Updates) |
 | [ADD-01 to ADD-08](#add-01) | Installing the Oh My Keymint WebUI addon (Home > Recommended modules) |
 | [SET-01 to SET-06](#set-01) | Saving settings, the app list, Hot Apply and backups |
@@ -81,8 +81,9 @@ What the rows say:
 | loaded | `loaded`, `loaded-insmod` | Active. `insmod` means the bundled lkmloader failed and plain `insmod` worked. |
 | not loaded | `off` | Not loaded (never loaded since boot, unloaded, or load at boot is off). |
 | Duck Detector is not installed and no picked app is | `no-duck` | Neither Duck's uid nor any picked app's was found in `packages.list` (or, for Duck, its data folders). |
-| could not detect this kernel's KMI | `no-kmi` | `uname -r` has no `androidNN-X.Y` part (not a GKI kernel). |
-| no kernel object for this device | `no-ko` | This build has no object for your KMI. |
+| could not detect this kernel's KMI | `no-kmi` | `uname -r` has no `androidNN-X.Y` part (not a GKI kernel): [build your own object](custom-lkm.md). |
+| no kernel object for this device | `no-ko` | This build has no object for your KMI: [build your own object](custom-lkm.md). |
+| your object was built for another kernel | `custom-mismatch` | The kernel changed since you built your own object: [build it again](custom-lkm.md#after-a-kernel-or-rom-update). |
 | could not read the breakpoint address | `no-va` | The zygote was not found, or `i2d_ASN1_OCTET_STRING` is not exported by its conscrypt `libcrypto.so`/`libjavacrypto.so`. |
 | load failed | `load-failed` | The kernel refused the object; see `dmesg \| grep rkpvb`. |
 | still loading | `pending` | The boot load is still retrying. |
@@ -94,6 +95,9 @@ What the rows say:
 The breakpoint is EL0-only and set on the target apps' threads alone; on every hit the kernel object patches the value (in a process that passed the `argv[0]` check) and then steps the thread past the breakpoint the same way the kernel does for its own breakpoints, so Duck runs on normally. `debug=1` (`rkpvb_lkm.sh load 1`) logs arming and each patch to `dmesg` with the `rkpvb:` prefix.
 
 From a shell you can do the same: `su -c 'sh /data/adb/modules/rkp_mfr_auto/rkpvb_lkm.sh load'` (also `status` / `unload` / `sync` after editing the list by hand; `load 1` for verbose `dmesg`).
+
+### RKP-09
+**Your own kernel object (non-GKI and custom kernels).** For a kernel the module ships no object for, the kernel patch card in Settings has **Other kernels: build your own object**: **Dump kernel info** writes `rkpvb-kernel-info.txt` to Download, your fork of this repository builds `rkpvb.ko` from it on GitHub, and **Install from Download** takes the result. A message with this code comes from one of those steps: the dump could not be written, or the file in Download is not this phone's `rkpvb.ko` (not found, not a kernel object, not arm64, not `rkpvb`, or built for another kernel). The whole procedure, every error and the kernels that cannot load such an object at all: [docs/custom-lkm.md](custom-lkm.md).
 
 ## Updates (UPD)
 

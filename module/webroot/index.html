@@ -1064,6 +1064,22 @@
           </div>
           <label class="switch"><input type="checkbox" id="lkmAutoToggle" /><span class="slider"></span></label>
         </div>
+        <!-- non-GKI and custom kernels: dump this kernel's info, build in a fork (custom-lkm.yml), install the result -->
+        <div id="lkmOwnBox" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border);">
+          <div class="setting-title" data-i18n="lkm.own.title">Other kernels: build your own object</div>
+          <div class="setting-desc" style="margin-top:2px;" data-i18n="lkm.own.desc">For a kernel the module ships no object for (non-GKI or custom): dump this kernel's info, build the object in your GitHub fork, then install it here.</div>
+          <div class="kv-row" style="margin-top:6px;">
+            <span class="kv-key" data-i18n="lkm.own.object">Object</span>
+            <span class="kv-val" id="lkmSrc">-</span>
+          </div>
+          <div class="setting-desc" id="lkmDumpResult" style="display:none;margin-top:6px;"></div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;">
+            <button type="button" class="btn-chip" id="lkmDumpBtn" data-i18n="lkm.own.dump">Dump kernel info</button>
+            <button type="button" class="btn-chip" id="lkmInstallBtn" data-i18n="lkm.own.install">Install from Download</button>
+            <button type="button" class="btn-chip" id="lkmRemoveBtn" style="display:none;" data-i18n="lkm.own.remove">Remove mine</button>
+            <button type="button" class="btn-chip" id="lkmGuideBtn" data-i18n="lkm.own.guide">Guide</button>
+          </div>
+        </div>
       </div>
 
       <div class="card" id="protectedCard">
@@ -1546,6 +1562,37 @@
       "lkm.apps": "Apps",
       "lkm.appsVal": "Duck + {n}",
       "lkm.pick": "Pick apps",
+      "lkm.own.title": "Other kernels: build your own object",
+      "lkm.own.desc": "For a kernel the module ships no object for (non-GKI or custom): dump this kernel's info, build the object in your GitHub fork, then install it here.",
+      "lkm.own.object": "Object",
+      "lkm.own.dump": "Dump kernel info",
+      "lkm.own.install": "Install from Download",
+      "lkm.own.remove": "Remove mine",
+      "lkm.own.guide": "Guide",
+      "lkm.src.builtin": "built in ({kmi})",
+      "lkm.src.custom": "yours, built for {rel}",
+      "lkm.src.customOld": "yours, built for {rel} — this phone runs {now}: rebuild it",
+      "lkm.src.none": "none for this kernel ({rel})",
+      "lkm.dump.ok": "Saved {file} to Download. Upload it to custom-lkm/ in your fork (see the Guide).",
+      "lkm.dump.builtin": "Saved {file}. This kernel already has a built-in object, so you only need your own for a custom build.",
+      "lkm.dump.blocked": "Saved {file}, but this kernel cannot load an object like this: {why}.",
+      "lkm.dump.failed": "Could not write the kernel info to Download",
+      "lkm.dump.toast": "Saved {file} to Download",
+      "lkm.why.arch": "it is not arm64",
+      "lkm.why.modules": "it has no loadable module support",
+      "lkm.why.signed-only": "it only loads modules signed with its own key",
+      "lkm.why.lkmauth": "Samsung LKM authentication blocks other modules",
+      "lkm.why.hw-breakpoints": "it has no hardware breakpoint support",
+      "lkm.why.hooks": "it has neither kprobes nor tracepoints",
+      "lkm.inst.ok": "Installed {file}. Tap Load now.",
+      "lkm.inst.no-file": "No rkpvb*.ko in Download: download it from your fork's custom-lkm release first",
+      "lkm.inst.not-ko": "{file} is not a kernel object",
+      "lkm.inst.wrong-arch": "{file} is not an arm64 kernel object",
+      "lkm.inst.wrong-name": "{file} is not an rkpvb object",
+      "lkm.inst.wrong-kernel": "{file} was built for {for}, this phone runs {now}: build it from this phone's dump",
+      "lkm.inst.copy-failed": "Could not copy {file}",
+      "lkm.removed": "Your object was removed",
+      "lkm.st.customMismatch": "your object was built for another kernel: rebuild it from a new dump",
       "lkm.status": "Kernel patch",
       "lkm.load": "Load now",
       "lkm.unload": "Unload",
@@ -1916,6 +1963,37 @@
       "lkm.apps": "应用",
       "lkm.appsVal": "Duck + {n}",
       "lkm.pick": "选择应用",
+      "lkm.own.title": "其他内核：自行构建对象",
+      "lkm.own.desc": "适用于模块未附带对象的内核（非 GKI 或自定义内核）：导出此内核的信息，在你的 GitHub 分叉中构建对象，然后在此安装。",
+      "lkm.own.object": "对象",
+      "lkm.own.dump": "导出内核信息",
+      "lkm.own.install": "从下载目录安装",
+      "lkm.own.remove": "移除我的对象",
+      "lkm.own.guide": "指南",
+      "lkm.src.builtin": "内置（{kmi}）",
+      "lkm.src.custom": "你自己的，为 {rel} 构建",
+      "lkm.src.customOld": "你自己的，为 {rel} 构建——此手机运行 {now}：请重新构建",
+      "lkm.src.none": "此内核（{rel}）没有对象",
+      "lkm.dump.ok": "已将 {file} 保存到下载目录。请上传到你分叉中的 custom-lkm/（见指南）。",
+      "lkm.dump.builtin": "已保存 {file}。此内核已有内置对象，只有自定义构建才需要你自己的对象。",
+      "lkm.dump.blocked": "已保存 {file}，但此内核无法加载此类对象：{why}。",
+      "lkm.dump.failed": "无法将内核信息写入下载目录",
+      "lkm.dump.toast": "已将 {file} 保存到下载目录",
+      "lkm.why.arch": "它不是 arm64",
+      "lkm.why.modules": "它不支持可加载模块",
+      "lkm.why.signed-only": "它只加载用自身密钥签名的模块",
+      "lkm.why.lkmauth": "三星 LKM 认证会阻止其他模块",
+      "lkm.why.hw-breakpoints": "它不支持硬件断点",
+      "lkm.why.hooks": "它既没有 kprobes 也没有 tracepoints",
+      "lkm.inst.ok": "已安装 {file}。请点“立即加载”。",
+      "lkm.inst.no-file": "下载目录中没有 rkpvb*.ko：请先从你分叉的 custom-lkm 发布页下载",
+      "lkm.inst.not-ko": "{file} 不是内核对象",
+      "lkm.inst.wrong-arch": "{file} 不是 arm64 内核对象",
+      "lkm.inst.wrong-name": "{file} 不是 rkpvb 对象",
+      "lkm.inst.wrong-kernel": "{file} 是为 {for} 构建的，此手机运行 {now}：请用此手机的导出信息构建",
+      "lkm.inst.copy-failed": "无法复制 {file}",
+      "lkm.removed": "已移除你的对象",
+      "lkm.st.customMismatch": "你的对象是为其他内核构建的：请用新的导出信息重新构建",
       "lkm.status": "内核补丁",
       "lkm.load": "立即加载",
       "lkm.unload": "卸载",
@@ -4204,7 +4282,8 @@
       "loaded": "lkm.st.loaded", "loaded-insmod": "lkm.st.loadedInsmod", "off": "lkm.st.off",
       "no-duck": "lkm.st.noDuck", "no-kmi": "lkm.st.noKmi", "no-ko": "lkm.st.noKo",
       "no-va": "lkm.st.noVa", "load-failed": "lkm.st.failed",
-      "pending": "lkm.st.pending", "boot-guard": "lkm.st.bootGuard", "boot-none": "lkm.st.none"
+      "pending": "lkm.st.pending", "boot-guard": "lkm.st.bootGuard", "boot-none": "lkm.st.none",
+      "custom-mismatch": "lkm.st.customMismatch"
     };
     return map[state] ? t(map[state]) : (state || t("lkm.st.off"));
   }
@@ -4218,6 +4297,13 @@
       lkmSt = st;
       renderVb();
       syncLkmNeeded();
+      // which object a load uses: built in for this KMI, your own (and the kernel it was built for), or none
+      var src = st.SRC || "none", srcEl = dyn(document.getElementById("lkmSrc"));
+      srcEl.textContent = src === "builtin" ? t("lkm.src.builtin", { kmi: st.KMI || "?" })
+        : src === "custom" ? (st.CUSTOM_FOR === st.RELEASE ? t("lkm.src.custom", { rel: st.CUSTOM_FOR || "?" })
+          : t("lkm.src.customOld", { rel: st.CUSTOM_FOR || "?", now: st.RELEASE || "?" }))
+        : t("lkm.src.none", { rel: st.RELEASE || "?" });
+      document.getElementById("lkmRemoveBtn").style.display = src === "custom" ? "" : "none";
       var na = parseInt(st.APPS || "0", 10) || 0;
       dyn(document.getElementById("lkmApps")).textContent = na > 0 ? t("lkm.appsVal", { n: na }) : "Duck";
       if (appLayer === "vb") renderVbAppsState();
@@ -4266,6 +4352,41 @@
   document.getElementById("lkmUnloadBtn").addEventListener("click", function () {
     var b = this; b.disabled = true;
     ksuExec("sh " + RKPVB_SH + " unload").then(function () { showToast(t("toast.lkmUnloaded")); b.disabled = false; loadLkmStatus(); });
+  });
+  // Your own object (docs/custom-lkm.md): dump this kernel's info to Download, install the result from Download.
+  function kvOut(out) {
+    var o = {};
+    String(out || "").split("\n").forEach(function (ln) { var m = ln.match(/^RKPVB_([A-Z_]+)=(.*)$/); if (m) o[m[1]] = m[2].trim(); });
+    return o;
+  }
+  document.getElementById("lkmDumpBtn").addEventListener("click", function () {
+    var b = this; b.disabled = true;
+    ksuExec("sh " + RKPVB_SH + " dump").then(function (res) {
+      var o = kvOut(res.stdout), el = dyn(document.getElementById("lkmDumpResult"));
+      b.disabled = false;
+      if (!o.DUMP) { showToast(t("lkm.dump.failed"), 0, "RKP-09"); return; }
+      var file = o.DUMP.split("/").pop(), bl = (o.DUMP_BLOCKERS || "").split(" ").filter(Boolean);
+      el.textContent = bl.length ? t("lkm.dump.blocked", { file: file, why: bl.map(function (w) { return t("lkm.why." + w); }).join("; ") })
+        : o.DUMP_BUILTIN === "yes" ? t("lkm.dump.builtin", { file: file }) : t("lkm.dump.ok", { file: file });
+      el.style.display = "";
+      showToast(t("lkm.dump.toast", { file: file }));
+    });
+  });
+  document.getElementById("lkmInstallBtn").addEventListener("click", function () {
+    var b = this; b.disabled = true;
+    ksuExec("sh " + RKPVB_SH + " install").then(function (res) {
+      var o = kvOut(res.stdout), r = o.INSTALL || "copy-failed";
+      b.disabled = false;
+      var msg = t("lkm.inst." + r, { file: o.INSTALL_FILE || "rkpvb.ko", "for": o.INSTALL_FOR || "?", now: lkmSt.RELEASE || "?" });
+      showToast(msg, r === "ok" ? 0 : 6000, r === "ok" ? "" : "RKP-09");
+      loadLkmStatus();
+    });
+  });
+  document.getElementById("lkmRemoveBtn").addEventListener("click", function () {
+    ksuExec("sh " + RKPVB_SH + " remove").then(function () { showToast(t("lkm.removed")); loadLkmStatus(); });
+  });
+  document.getElementById("lkmGuideBtn").addEventListener("click", function () {
+    openExternalUrl(REPO_URL + "/blob/main/docs/" + (lang === "zh" ? "zh-CN/" : "") + "custom-lkm.md");
   });
   document.getElementById("lkmAutoToggle").addEventListener("change", function () {
     var on = this.checked;

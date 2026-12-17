@@ -1,0 +1,133 @@
+name: Build my rkpvb.ko
+
+# Builds the boot-state kernel object for one phone whose kernel the module ships
+# no object for (non-GKI kernels, custom kernels, new KMIs), in YOUR fork of this
+# repository. Guide: docs/custom-lkm.md.
+#
+# 1. WebUI: Settings > kernel patch card > Dump kernel info. It writes
+#    rkpvb-kernel-info.txt to Download.
+# 2. In your fork, upload that file to the custom-lkm folder, and set
+#    KERNEL_SOURCE (and, if needed, the rest) in custom-lkm/build.conf.
+# 3. This runs by itself on that push (or from the Actions tab), and publishes
+#    rkpvb.ko as the release "custom-lkm" of your fork.
+# 4. WebUI: download rkpvb.ko to Download, then "Install from Download".
+#
+# In the original repository there is never a dump to build from, so it only
+# says so and stops.
+
+on:
+  push:
+    paths:
+      - 'custom-lkm/**'
+  workflow_dispatch:
+    inputs:
+      kernel_source:
+        description: "Kernel source: git URL, or a .tar.gz / .zip URL (blank = custom-lkm/build.conf)"
+        type: string
+        default: ""
+      kernel_ref:
+        description: "Branch, tag or commit of that git repository (blank = build.conf, else its default branch)"
+        type: string
+        default: ""
+      kernel_dir:
+        description: "Folder inside the source with the kernel's top Makefile (blank = found automatically)"
+        type: string
+        default: ""
+      defconfig:
+        description: "defconfig to use when the phone has no /proc/config.gz (e.g. vendor/a32_defconfig)"
+        type: string
+        default: ""
+      make_args:
+        description: "Extra NAME=value make variables some trees need (e.g. ANDROID_MAJOR_VERSION=r)"
+        type: string
+        default: ""
+      toolchain:
+        description: "auto (from the phone's /proc/version), system-clang, system-gcc or clang-rNNNNNN"
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: custom-lkm-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      # inputs reach the script only as environment, never as part of a command line
+      IN_KERNEL_SOURCE: ${{ inputs.kernel_source }}
+      IN_KERNEL_REF: ${{ inputs.kernel_ref }}
+      IN_KERNEL_DIR: ${{ inputs.kernel_dir }}
+      IN_DEFCONFIG: ${{ inputs.defconfig }}
+      IN_MAKE_ARGS: ${{ inputs.make_args }}
+      IN_TOOLCHAIN: ${{ inputs.toolchain }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read the kernel info and settings
+        id: plan
+        run: |
+          bash tools/custom-lkm/build.sh plan | tee plan.txt
+          grep -E '^(READY|RELEASE|TOOLCHAIN_ID)=' plan.txt >> "$GITHUB_OUTPUT"
+
+      - name: Install the build tools the runner lacks
+        if: steps.plan.outputs.READY == '1'
+        run: |
+          need=""
+          for t in aarch64-linux-gnu-gcc:gcc-aarch64-linux-gnu aarch64-linux-gnu-as:binutils-aarch64-linux-gnu \
+                   bc:bc flex:flex bison:bison cpio:cpio unzip:unzip; do
+            command -v "${t%%:*}" >/dev/null || need="$need ${t#*:}"
+          done
+          for p in libssl-dev libelf-dev; do dpkg -s "$p" >/dev/null 2>&1 || need="$need $p"; done
+          if [ -n "$need" ]; then
+            sudo apt-get update -q && sudo apt-get install -y -q $need
+          fi
+
+      - name: Restore the toolchain
+        if: steps.plan.outputs.READY == '1'
+        uses: actions/cache@v4
+        with:
+          path: .custom-lkm/toolchains
+          key: custom-lkm-${{ steps.plan.outputs.TOOLCHAIN_ID }}
+
+      - name: Build rkpvb.ko
+        if: steps.plan.outputs.READY == '1'
+        run: bash tools/custom-lkm/build.sh build
+
+      - name: Summary
+        if: steps.plan.outputs.READY == '1'
+        env:
+          RELEASE: ${{ steps.plan.outputs.RELEASE }}
+        run: |
+          {
+            echo "### rkpvb.ko for $RELEASE"
+            echo '```'
+            cat out/build-info.txt
+            echo '```'
+            if [ "$GITHUB_REPOSITORY" != "Najip/RKP-Mfr-Auto-Match" ]; then
+              echo "Download on the phone: https://github.com/$GITHUB_REPOSITORY/releases/download/custom-lkm/rkpvb.ko"
+              echo "then in the WebUI: Settings > kernel patch card > Install from Download."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: steps.plan.outputs.READY == '1'
+        with:
+          name: rkpvb-ko
+          path: out/
+
+      # In a fork: one release, "custom-lkm", replaced on every build so its download link never changes.
+      - name: Publish the release
+        if: steps.plan.outputs.READY == '1' && github.repository != 'Najip/RKP-Mfr-Auto-Match'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ steps.plan.outputs.RELEASE }}
+        run: |
+          gh release delete custom-lkm --cleanup-tag -y >/dev/null 2>&1 || true
+          gh release create custom-lkm out/rkpvb.ko out/build-info.txt --prerelease --target "$GITHUB_SHA" \
+            --title "rkpvb.ko for $RELEASE" \
+            --notes "Built from this fork's custom-lkm folder. On the phone: download rkpvb.ko, then WebUI > Settings > kernel patch card > Install from Download."

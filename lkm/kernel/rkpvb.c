@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 //
-// rkpvb - Duck-Detector-only RKP boot-state patch (GKI loadable kernel module)
+// rkpvb - Duck-Detector-only RKP boot-state patch (loadable kernel module)
 // ===========================================================================
 //
 // WHAT THIS DOES, IN ONE SENTENCE
@@ -129,10 +129,24 @@
 //                                task_work (module code) to finish, then free
 //                                every breakpoint; rmmod works at runtime.
 //
+//   Kernels without kprobes (many non-GKI ones) get the same two hooks from
+//   tracepoints instead: task_rename stands in for commit_creds (a zygote
+//   child names itself right after it takes the app uid, before any app code
+//   runs) and sched_process_fork for wake_up_new_task. Used only when the
+//   kprobes cannot be registered.
+//
+// OLDER AND CUSTOM KERNELS
+//   CI builds one object per GKI KMI. Any other kernel (non-GKI 4.9 to 5.4,
+//   custom builds) gets its own object from its own source and config through
+//   the fork workflow (docs/custom-lkm.md); this file compiles from 4.9 on.
+//   Such an object is only as right as the source it was built from, so
+//   layout_ok() refuses to start when task_struct does not read back sanely.
+//
 // This file is original work for RKP-Mfr-Auto-Match. It shares no code with any
 // private StrongBox-hiding module; only the generic "generic-GKI object loaded
 // by maxsteeel/lkmloader, built per KMI in a DDK container" shape is in common.
 
+#include <linux/version.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
@@ -140,9 +154,11 @@
 #include <linux/perf_event.h>
 #include <linux/hw_breakpoint.h>
 #include <linux/sched.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0)
 #include <linux/sched/task.h>
 #include <linux/sched/signal.h>
 #include <linux/sched/mm.h>
+#endif
 #include <linux/cred.h>
 #include <linux/uaccess.h>
 #include <linux/slab.h>
@@ -156,6 +172,11 @@
 #include <linux/thread_info.h>
 #include <linux/err.h>
 #include <linux/ratelimit.h>
+#include <linux/pid.h>
+#include <linux/string.h>
+#ifdef CONFIG_TRACEPOINTS
+#include <linux/tracepoint.h>
+#endif
 #include <asm/debug-monitors.h>
 #include <asm/hw_breakpoint.h>
 #include <asm/sysreg.h>
@@ -210,6 +231,14 @@ static struct vb_app apps_tab[RKPVB_MAX_APPS];
 static int apps_n;
 static DEFINE_SPINLOCK(targets_lock);
 
+// strscpy() is __must_check before 4.19; a name that did not fit (never: the
+// parser caps them) comes out empty, which no argv[0] matches.
+static void copy_pkg(char *dst, const char *src, size_t len)
+{
+	if (strscpy(dst, src, len) < 0)
+		dst[0] = '\0';
+}
+
 // Which target a uid belongs to: 0 = Duck, 1..n = a picked app, -1 = none.
 // Copies the target's package into pkg when asked.
 static int target_of(kuid_t uid, char *pkg, size_t len)
@@ -221,14 +250,14 @@ static int target_of(kuid_t uid, char *pkg, size_t len)
 		return -1;
 	if (duck_uid >= 0 && appid == duck_uid % RKPVB_AID_USER_OFFSET) {
 		if (pkg)
-			strscpy(pkg, TARGET_PKG, len);
+			copy_pkg(pkg, TARGET_PKG, len);
 		return 0;
 	}
 	spin_lock_irqsave(&targets_lock, flags);
 	for (i = 0; i < apps_n; i++) {
 		if (apps_tab[i].appid == appid) {
 			if (pkg)
-				strscpy(pkg, apps_tab[i].pkg, len);
+				copy_pkg(pkg, apps_tab[i].pkg, len);
 			r = 1 + i;
 			break;
 		}
@@ -333,6 +362,12 @@ out:
 #define USER_TOP TASK_SIZE_MAX
 #else
 #define USER_TOP (UL(1) << VA_BITS)              // 5.10 has no TASK_SIZE_MAX
+#endif
+
+// Before 5.4 there was no tagged-address ABI, so bionic does not tag pointers
+// there; dropping the top byte is still what the hardware ignores (TBI).
+#ifndef untagged_addr
+#define untagged_addr(addr) ((unsigned long)(addr) & ~(0xffUL << 56))
 #endif
 
 static bool user_range_ok(unsigned long uaddr, size_t n)
@@ -623,7 +658,7 @@ static void arm_task(struct task_struct *task)
 	attr.bp_type = HW_BREAKPOINT_X;
 
 	bp = register_user_hw_breakpoint(&attr, rkpvb_bp_handler, NULL, task);
-	if (IS_ERR(bp)) {
+	if (IS_ERR_OR_NULL(bp)) {                // NULL: kernel built without hw breakpoints
 		dlog("register bp on tid=%d failed: %ld\n", task->pid, PTR_ERR(bp));
 		kfree(a);
 		return;
@@ -660,6 +695,14 @@ static void arm_tw(struct callback_head *head)
 	atomic_dec(&pending_tw);                // last touch; exit waits for zero
 }
 
+// task_work_add()'s last argument was a bool before 5.10 and TWA_RESUME since:
+// both mean "run it on the next return to user space".
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+#define RKPVB_TWA TWA_RESUME
+#else
+#define RKPVB_TWA true
+#endif
+
 static void queue_arm(struct task_struct *task)
 {
 	struct callback_head *tw;
@@ -670,7 +713,7 @@ static void queue_arm(struct task_struct *task)
 		return;
 	init_task_work(tw, arm_tw);
 	atomic_inc(&pending_tw);
-	if (task_work_add(task, tw, TWA_RESUME)) {   // task is dying; nothing to do
+	if (task_work_add(task, tw, RKPVB_TWA)) {    // task is dying; nothing to do
 		atomic_dec(&pending_tw);
 		kfree(tw);
 	}
@@ -709,6 +752,79 @@ static int kp_wake_new(struct kprobe *p, struct pt_regs *regs)
 static struct kprobe kp_cc = { .symbol_name = "commit_creds" };
 static struct kprobe kp_wn = { .symbol_name = "wake_up_new_task" };
 static bool kp_cc_on, kp_wn_on;
+
+// ---- the same two hooks from tracepoints, for kernels without kprobes -------
+#ifdef CONFIG_TRACEPOINTS
+static struct tracepoint *tp_rename, *tp_fork;
+static bool tp_rename_on, tp_fork_on;
+
+static void tp_find(struct tracepoint *tp, void *priv)
+{
+	if (!strcmp(tp->name, "task_rename"))
+		tp_rename = tp;
+	else if (!strcmp(tp->name, "sched_process_fork"))
+		tp_fork = tp;
+}
+
+// A zygote child (or USAP) names itself in SpecializeCommon right after it
+// takes the app uid and before any app code runs: the stand-in for the
+// commit_creds hook. Renames done by exec (helpers Duck runs keep its uid) and
+// by threads of a process already tracked are skipped, as there.
+static void tp_on_rename(void *data, struct task_struct *task, const char *comm)
+{
+	if (task != current || READ_ONCE(shutting_down))
+		return;
+	if (current->in_execve)                 // 4.9 to 6.18 all have it
+		return;
+	if (!is_target(current_uid()) || tgid_state(current->tgid, proc_born(current)))
+		return;
+	set_tgid_state(current->tgid, proc_born(current), 'U');
+	queue_arm(current);
+	dlog("tracking pid=%d (uid %u, rename)\n", current->tgid, __kuid_val(current_uid()));
+}
+
+// A new thread of a tracked process, before it first runs: as wake_up_new_task.
+static void tp_on_fork(void *data, struct task_struct *parent, struct task_struct *child)
+{
+	if (READ_ONCE(shutting_down) || child->tgid == child->pid)
+		return;
+	if (tgid_state(child->tgid, proc_born(child)))
+		queue_arm(child);
+}
+
+static int tp_hooks_on(void)
+{
+	int ret;
+	for_each_kernel_tracepoint(tp_find, NULL);
+	if (!tp_rename || !tp_fork)
+		return -ENOENT;
+	ret = tracepoint_probe_register(tp_rename, (void *)tp_on_rename, NULL);
+	if (ret)
+		return ret;
+	tp_rename_on = true;
+	ret = tracepoint_probe_register(tp_fork, (void *)tp_on_fork, NULL);
+	if (ret)
+		return ret;
+	tp_fork_on = true;
+	return 0;
+}
+
+static void tp_hooks_off(void)
+{
+	if (tp_rename_on)
+		tracepoint_probe_unregister(tp_rename, (void *)tp_on_rename, NULL);
+	if (tp_fork_on)
+		tracepoint_probe_unregister(tp_fork, (void *)tp_on_fork, NULL);
+	if (tp_rename_on || tp_fork_on)
+		tracepoint_synchronize_unregister();     // no probe still running
+	tp_rename_on = tp_fork_on = false;
+}
+#else
+static int tp_hooks_on(void) { return -ENOSYS; }
+static void tp_hooks_off(void) { }
+#endif
+
+static const char *hooks = "none";
 
 // ---- hot-load scan: Duck may already be running when we insmod -------------
 #define SCAN_MAX_THREADS 512
@@ -839,6 +955,7 @@ static void rkpvb_teardown(void)
 	if (kp_wn_on)
 		unregister_kprobe(&kp_wn);
 	kp_cc_on = kp_wn_on = false;
+	tp_hooks_off();
 
 	// A queued self-arm runs module code when its thread next returns to user
 	// space - normally within microseconds of being queued. Wait for all of
@@ -857,10 +974,55 @@ static void rkpvb_teardown(void)
 	mutex_unlock(&armed_lock);
 }
 
+// A custom build is only as right as the source and config it came from. Read
+// a few task_struct fields of the loader's own task two ways; on a struct
+// layout that does not match the running kernel they disagree, and loading
+// stops before anything is hooked.
+static bool layout_ok(void)
+{
+	struct task_struct *t = current;
+	return t->mm && t->mm == t->active_mm &&
+	       t->group_leader && t->group_leader->tgid == t->tgid &&
+	       t->pid == pid_nr(task_pid(t)) && t->tgid == pid_nr(task_tgid(t));
+}
+
+// kprobes first (what every GKI build has used); tracepoints when this kernel
+// has no kprobes or refuses these two.
+static int hooks_on(void)
+{
+	int ret;
+	kp_cc.pre_handler = kp_commit_creds;
+	kp_wn.pre_handler = kp_wake_new;
+	ret = register_kprobe(&kp_cc);
+	if (!ret) {
+		kp_cc_on = true;
+		ret = register_kprobe(&kp_wn);
+		if (!ret) {
+			kp_wn_on = true;
+			hooks = "kprobes";
+			return 0;
+		}
+		unregister_kprobe(&kp_cc);
+		kp_cc_on = false;
+	}
+	pr_info(RKPVB_TAG "kprobes unavailable (%d); trying tracepoints\n", ret);
+	ret = tp_hooks_on();
+	if (!ret) {
+		hooks = "tracepoints";
+		return 0;
+	}
+	tp_hooks_off();
+	return ret;
+}
+
 static int __init rkpvb_init(void)
 {
 	int ret;
 
+	if (!layout_ok()) {
+		pr_err(RKPVB_TAG "task_struct does not match this kernel; refusing to load\n");
+		return -ENOEXEC;
+	}
 	if (!bp_addr) {
 		pr_err(RKPVB_TAG "no bp_addr given; refusing to load\n");
 		return -EINVAL;
@@ -871,31 +1033,20 @@ static int __init rkpvb_init(void)
 	}
 	mutex_lock(&cfg_lock);
 
-	kp_cc.pre_handler = kp_commit_creds;
-	kp_wn.pre_handler = kp_wake_new;
-
-	ret = register_kprobe(&kp_cc);
+	ret = hooks_on();
 	if (ret) {
-		pr_err(RKPVB_TAG "kprobe commit_creds: %d\n", ret);
-		mutex_unlock(&cfg_lock);
-		return ret;
-	}
-	kp_cc_on = true;
-	ret = register_kprobe(&kp_wn);
-	if (ret) {
-		pr_err(RKPVB_TAG "kprobe wake_up_new_task: %d\n", ret);
+		pr_err(RKPVB_TAG "no kprobes or tracepoints to hook: %d\n", ret);
 		mutex_unlock(&cfg_lock);
 		rkpvb_teardown();
 		return ret;
 	}
-	kp_wn_on = true;
 
 	scan_running();
 	live = true;
 	mutex_unlock(&cfg_lock);
 
-	pr_info(RKPVB_TAG "loaded; bp_addr=0x%lx duck_uid=%d apps=%d\n",
-		bp_addr, duck_uid, apps_n);
+	pr_info(RKPVB_TAG "loaded; bp_addr=0x%lx duck_uid=%d apps=%d hooks=%s\n",
+		bp_addr, duck_uid, apps_n, hooks);
 	return 0;
 }
 
