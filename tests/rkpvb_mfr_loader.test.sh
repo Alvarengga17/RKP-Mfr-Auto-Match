@@ -88,6 +88,20 @@ run mfr >/dev/null
 : > "$T/mods"
 env RKPVB_TEST_ADB="$ADB" RKPVB_TEST_PROC_MODULES="$T/mods" sh module/rkpvb_lkm.sh unload >/dev/null 2>&1
 [ ! -f "$ADB/rkp_mfr_auto.mfr_kmap" ] && echo "ok   unload hands everything back to the companion" || { echo "FAIL unload must remove the coverage file"; fail=1; }
+# trying the kernel path on one app with a value of your choice
+echo "rkpvb 1 0 - Live" > "$T/mods"
+cat > "$T/jstr" <<'J'
+#!/bin/sh
+printf 'JSTR_KLASS=0x707480e8\nJSTR_FIELD=0x715465d4:0x71986d00:4\nJSTR_FIELD=0x715465d8:0x71986d18:4\nJSTR_FIND=ok\n'
+J
+o=$(env RKPVB_TEST_ADB="$ADB" RKPVB_TEST_JSTR="$T/jstr" RKPVB_TEST_PKGLIST="$T/pl" RKPVB_TEST_ZYGOTE=1654 RKPVB_TEST_PARAMS="$P" \
+  RKPVB_TEST_PROC_MODULES="$T/mods" RKPVB_TEST=1 sh module/rkpvb_lkm.sh mfr-test com.eltavine.duckdetector RKPtest)
+has "mfr-test: ok" "$o" "RKPVB_MFR_TEST=ok"
+check "mfr-test: only that app, the value given" "$(cat "$P/mfr")" "zp=1654;k=0x707480e8;o=0x71986d00:test,0x71986d18:test;a=RKPtest;b=RKPtest;m=10104:1"
+check "mfr-test: the companion leaves it to the object" "$(tr '\n' ' ' < "$ADB/rkp_mfr_auto.mfr_kmap")" "zp=1654 10104 1 "
+has "mfr-test: a value of another size class" "$(env RKPVB_TEST_ADB="$ADB" RKPVB_TEST_JSTR="$T/jstr" RKPVB_TEST_PKGLIST="$T/pl" RKPVB_TEST_PARAMS="$P" \
+  RKPVB_TEST_PROC_MODULES="$T/mods" RKPVB_TEST=1 RKPVB_TEST_ZYGOTE=1654 sh module/rkpvb_lkm.sh mfr-test com.app.one RKPtest-long-value)" "RKPVB_MFR_TEST=does-not-fit"
+has "mfr-test: a value with a separator" "$(env RKPVB_TEST_ADB="$ADB" RKPVB_TEST_PROC_MODULES="$T/mods" RKPVB_TEST=1 sh module/rkpvb_lkm.sh mfr-test com.app.one 'a;b')" "RKPVB_MFR_TEST=bad-value"
 grep -q 'rkp_mfr_auto.mfr_kmap' module/uninstall.sh && echo "ok   uninstall removes the coverage file" || { echo "FAIL uninstall.sh must remove mfr_kmap"; fail=1; }
 grep -q 'rkp_mfr_auto.vb_mfr_off' module/uninstall.sh && echo "ok   uninstall removes the switch" || { echo "FAIL uninstall.sh must remove vb_mfr_off"; fail=1; }
 

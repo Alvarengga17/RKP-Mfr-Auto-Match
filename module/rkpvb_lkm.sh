@@ -40,6 +40,8 @@
 #   parts               the boot partitions there are (boot, init_boot; per slot), active slot first
 #   mfr                 what Build's manufacturer would be per app through the object (the "mfr" parameter), and
 #                       write it to the loaded object (feat/lkm-spoof)
+#   mfr-test <pkg> <value>  try the kernel path on one app: only <pkg> gets <value> (same size class as the current
+#                       manufacturer) at its next start; "sync" puts the real config back
 #   make <part|file>    make the object from a boot image (a partition above, or an image file): read its kernel, take
 #                       the built-in object of its KMI, give it that kernel's exact vermagic, and load it. init_boot
 #                       holds no kernel: its slot's boot is read. Only the kernel that runs now can be made for.
@@ -344,6 +346,28 @@ mfr_sync() {
     rm -f "$MFR_KMAP"
     echo "RKPVB_MFR=off"
   fi
+}
+
+# one app, a value of your choice: the whole kernel path (find, parameter, rewrite at app start, companion skip)
+# without a second keybox
+cmd_mfr_test() {
+  _p=$1; _v=$2
+  is_loaded || { echo "RKPVB_MFR_TEST=not-loaded"; return 1; }
+  case "$_p" in ''|*[!A-Za-z0-9._]*) echo "RKPVB_MFR_TEST=bad-package"; return 1 ;; esac
+  case "$_v" in ''|*[\;,:=]*) echo "RKPVB_MFR_TEST=bad-value"; return 1 ;; esac
+  _u=$(awk -v p="$_p" '$1 == p { print $2; exit }' "${RKPVB_TEST_PKGLIST:-/data/system/packages.list}" 2>/dev/null)
+  case "$_u" in ''|*[!0-9]*) echo "RKPVB_MFR_TEST=not-installed"; return 1 ;; esac
+  _a=$((_u % 100000))
+  _z=$(pidof zygote64 2>/dev/null); _z=${RKPVB_TEST_ZYGOTE:-${_z%% *}}
+  _m=$(prop ro.product.manufacturer)
+  [ "$(mfr_step "$_v")" = "$(mfr_step "$_m")" ] || { echo "RKPVB_MFR_TEST=does-not-fit"; return 1; }
+  _r=$("$JSTR" find "$_z" "$_m" "$(prop ro.product.model)" "$(prop ro.product.device)" "$(prop ro.product.name)" "$(prop ro.hardware)" 2>/dev/null)
+  _o=$(printf '%s\n' "$_r" | sed -n "s/^JSTR_FIELD=[^:]*:\([^:]*\):.*/\1:$_m/p" | tr '\n' ',' | sed 's/,$//')
+  [ -n "$_o" ] || { echo "RKPVB_MFR_TEST=not-found"; return 1; }
+  printf '%s\n' "zp=$_z;k=$(kv_of JSTR_KLASS "$_r");o=$_o;a=$_v;b=$_v;m=$_a:1" > "$PARAMS/mfr" || { echo "RKPVB_MFR_TEST=failed"; return 1; }
+  printf 'zp=%s\n%s 1\n' "$_z" "$_a" > "$MFR_KMAP"
+  echo "RKPVB_MFR_TEST=ok"
+  echo "RKPVB_MFR_TEST_OBJS=$_o"
 }
 
 cmd_load() {
@@ -732,6 +756,7 @@ case "$1" in
   setkmi)  cmd_setkmi "$2" ;;
   parts)   echo "RKPVB_SLOT=$(slot)"; list_parts | sed 's/^/RKPVB_PART=/' ;;
   make)    cmd_make "$2" ;;
+  mfr-test) cmd_mfr_test "$2" "$3" ;;
   mfr)     if is_loaded; then mfr_sync; else _z=$(pidof zygote64 2>/dev/null)
              mfr_conf "${RKPVB_TEST_ZYGOTE:-${_z%% *}}" | sed '1s/^/RKPVB_MFR_CONF=/; 2,$s/^/RKPVB_MFR_APP=/'; fi ;;
   *) echo "usage: rkpvb_lkm.sh kmi|va|load [debug]|boot|unload|status|sync|dump|install [file]|remove|kmis|setkmi <kmi|auto>|parts|make <part|file>" >&2; exit 2 ;;
