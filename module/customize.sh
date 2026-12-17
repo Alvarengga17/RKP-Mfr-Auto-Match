@@ -139,6 +139,8 @@ elif [ "$CAN_HOT_INSTALL" = "1" ]; then
   rm -f "$LIVE_DIR/action.sh"
   [ -f "$MODPATH/backup.sh" ] && cp -f "$MODPATH/backup.sh" "$LIVE_DIR/backup.sh" && chmod 0755 "$LIVE_DIR/backup.sh"
   [ -f "$MODPATH/crosswebui.sh" ] && cp -f "$MODPATH/crosswebui.sh" "$LIVE_DIR/crosswebui.sh"
+  # the WebUI's file picker (kernel patch card: Install file, Make from a boot image file)
+  [ -f "$MODPATH/filepick.sh" ] && cp -f "$MODPATH/filepick.sh" "$LIVE_DIR/filepick.sh"
   [ -f "$MODPATH/zygisk/src.sha256" ] && cp -f "$MODPATH/zygisk/src.sha256" "$LIVE_DIR/zygisk/src.sha256"
   # The RKP vb_state LKM (Duck Detector + picked apps): loader script + the ko/loader/helper assets.
   # Safe to hot-swap - they are only read when the user (re)loads the module.

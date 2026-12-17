@@ -566,6 +566,36 @@
     .switch.mini input:checked + .slider::before { transform: translateX(14px); }
     .vb-pick { display: inline-flex; align-items: center; gap: 6px; margin-top: 5px; font-size: 11px; color: var(--text-muted); cursor: pointer; }
     .vb-pick.locked { cursor: not-allowed; }
+    /* the file picker (filepick.sh, as in the OMK WebUI addon): a full-screen sheet over the page */
+    .fp-overlay { position: fixed; inset: 0; z-index: 70; background: var(--bg); display: flex; flex-direction: column; gap: 8px;
+      padding: calc(env(safe-area-inset-top, 0px) + 12px) 12px calc(env(safe-area-inset-bottom, 0px) + 12px); }
+    .fp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .fp-head .card-title { margin: 0; text-transform: none; letter-spacing: 0; }
+    .fp-places { display: flex; gap: 6px; overflow-x: auto; flex: none; scrollbar-width: none; }
+    .fp-places .btn-chip { flex: none; white-space: nowrap; }
+    .fp-crumbs { display: flex; align-items: center; gap: 2px; overflow-x: auto; flex: none; white-space: nowrap; scrollbar-width: none; }
+    .fp-crumb { border: 0; background: none; color: var(--accent); font-size: 13px; padding: 6px 4px; cursor: pointer; }
+    .fp-crumb.on { color: var(--text); font-weight: 600; cursor: default; }
+    .fp-sep { color: var(--text-muted); }
+    .fp-tools { display: flex; flex-direction: column; gap: 8px; flex: none; }
+    .fp-tools .search-input, .fp-tools .sort-row { margin: 0; }
+    .fp-tools .fp-all { flex: none; white-space: nowrap; }
+    .fp-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 4px;
+      border: 1px solid var(--border); border-radius: 12px; padding: 6px; background: var(--surface); }
+    .fp-row { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; border: 1px solid transparent; border-radius: 10px;
+      background: none; color: var(--text); padding: 8px; font-size: 14px; flex: none; cursor: pointer; }
+    .fp-row.on { background: var(--accent-soft); border-color: var(--accent); }
+    .fp-ic { flex: none; width: 24px; text-align: center; font-size: 17px; }
+    .fp-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+    .fp-name { overflow-wrap: anywhere; }
+    .fp-text small { font-size: 11px; color: var(--text-muted); overflow-wrap: anywhere; }
+    .fp-row .pill { flex: none; }
+    .fp-note { margin: 16px 8px; text-align: center; font-size: 13px; color: var(--text-muted); }
+    .fp-more { align-self: center; margin: 6px 0; }
+    .fp-foot { flex: none; display: flex; flex-direction: column; gap: 8px; }
+    .fp-picked { font-size: 13px; overflow-wrap: anywhere; }
+    .fp-picked.dim { color: var(--text-muted); }
+    .fp-foot .btn-chip.primary { justify-content: center; padding: 11px 12px; }
 
     /* Theme picker */
     .theme-grid {
@@ -1108,7 +1138,7 @@
             <div class="setting-desc" id="lkmDumpResult" style="display:none;margin-top:6px;"></div>
             <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;">
               <button type="button" class="btn-chip" id="lkmDumpBtn" data-i18n="lkm.own.dump">Dump kernel info</button>
-              <button type="button" class="btn-chip" id="lkmInstallBtn" data-i18n="lkm.own.install">Install from Download</button>
+              <button type="button" class="btn-chip" id="lkmInstallBtn" data-i18n="lkm.own.install">Install a file</button>
               <button type="button" class="btn-chip" id="lkmRemoveBtn" style="display:none;" data-i18n="lkm.own.remove">Remove mine</button>
               <button type="button" class="btn-chip" id="lkmGuideBtn" data-i18n="lkm.own.guide">Guide</button>
             </div>
@@ -1606,7 +1636,7 @@
       "lkm.own.desc": "For a kernel the module ships no object for (non-GKI or custom): dump this kernel's info, build the object in your GitHub fork, then install it here.",
       "lkm.own.object": "Object",
       "lkm.own.dump": "Dump kernel info",
-      "lkm.own.install": "Install from Download",
+      "lkm.own.install": "Install a file",
       "lkm.own.remove": "Remove mine",
       "lkm.own.guide": "Guide",
       "lkm.src.builtin": "built in ({kmi})",
@@ -1628,7 +1658,7 @@
       "lkm.why.hw-breakpoints": "it has no hardware breakpoint support",
       "lkm.why.hooks": "it has neither kprobes nor tracepoints",
       "lkm.inst.ok": "Installed {file}. Tap Load now.",
-      "lkm.inst.no-file": "No rkpvb*.ko in Download: download it from your fork's custom-lkm release first",
+      "lkm.inst.no-file": "That file is gone: pick it again",
       "lkm.inst.not-ko": "{file} is not a kernel object",
       "lkm.inst.wrong-arch": "{file} is not an arm64 kernel object",
       "lkm.inst.wrong-name": "{file} is not an rkpvb object",
@@ -1648,6 +1678,33 @@
       "lkm.make.btn": "Make & load",
       "lkm.make.active": "{part} (active slot)",
       "lkm.make.noPart": "No boot partition found",
+      "lkm.make.file": "Image file…",
+      "fp.title.ko": "Choose your rkpvb.ko",
+      "fp.title.img": "Choose a boot image",
+      "fp.close": "Close",
+      "fp.storage": "Storage",
+      "fp.up": "Up one folder",
+      "fp.place.download": "Download",
+      "fp.place.documents": "Documents",
+      "fp.search": "Search in this folder",
+      "fp.sort.date": "Date",
+      "fp.sort.name": "Name",
+      "fp.sort.size": "Size",
+      "fp.only.ko": ".ko only",
+      "fp.only.img": "Images only",
+      "fp.allFiles": "All files",
+      "fp.new": "new",
+      "fp.more": "Show more ({n} left)",
+      "fp.loading": "Reading the folder…",
+      "fp.empty.ko": "No .ko file in this folder. Open another folder, or switch to All files.",
+      "fp.empty.img": "No boot image (.img) here. Open another folder, or switch to All files.",
+      "fp.emptyAll": "This folder is empty.",
+      "fp.noMatch": "Nothing here matches the search.",
+      "fp.failed": "This folder could not be read.",
+      "fp.noStorage": "The storage cannot be listed from here.",
+      "fp.pick": "Tap a file to choose it",
+      "fp.use.ko": "Install",
+      "fp.use.img": "Make & load",
       "lkm.make.r.ok": "Made from {from} ({kmi}) — kernel patch: {state}",
       "lkm.make.r.pick-kmi": "This kernel's name ({rel}) does not say its KMI: choose it under KMI, then make again",
       "lkm.make.r.other-kernel": "{from} holds {rel}, but the phone runs {now}: pick the active slot",
@@ -2036,7 +2093,7 @@
       "lkm.own.desc": "适用于模块未附带对象的内核（非 GKI 或自定义内核）：导出此内核的信息，在你的 GitHub 分叉中构建对象，然后在此安装。",
       "lkm.own.object": "对象",
       "lkm.own.dump": "导出内核信息",
-      "lkm.own.install": "从下载目录安装",
+      "lkm.own.install": "安装文件",
       "lkm.own.remove": "移除我的对象",
       "lkm.own.guide": "指南",
       "lkm.src.builtin": "内置（{kmi}）",
@@ -2058,7 +2115,7 @@
       "lkm.why.hw-breakpoints": "它不支持硬件断点",
       "lkm.why.hooks": "它既没有 kprobes 也没有 tracepoints",
       "lkm.inst.ok": "已安装 {file}。请点“立即加载”。",
-      "lkm.inst.no-file": "下载目录中没有 rkpvb*.ko：请先从你分叉的 custom-lkm 发布页下载",
+      "lkm.inst.no-file": "该文件已不存在：请重新选择",
       "lkm.inst.not-ko": "{file} 不是内核对象",
       "lkm.inst.wrong-arch": "{file} 不是 arm64 内核对象",
       "lkm.inst.wrong-name": "{file} 不是 rkpvb 对象",
@@ -2078,6 +2135,33 @@
       "lkm.make.btn": "制作并加载",
       "lkm.make.active": "{part}（当前槽位）",
       "lkm.make.noPart": "未找到启动分区",
+      "lkm.make.file": "镜像文件…",
+      "fp.title.ko": "选择你的 rkpvb.ko",
+      "fp.title.img": "选择启动镜像",
+      "fp.close": "关闭",
+      "fp.storage": "存储",
+      "fp.up": "上一级",
+      "fp.place.download": "下载",
+      "fp.place.documents": "文档",
+      "fp.search": "在此文件夹中搜索",
+      "fp.sort.date": "日期",
+      "fp.sort.name": "名称",
+      "fp.sort.size": "大小",
+      "fp.only.ko": "仅 .ko",
+      "fp.only.img": "仅镜像",
+      "fp.allFiles": "所有文件",
+      "fp.new": "新",
+      "fp.more": "显示更多（还有 {n} 项）",
+      "fp.loading": "正在读取文件夹…",
+      "fp.empty.ko": "此文件夹中没有 .ko 文件。请打开其他文件夹，或切换到“所有文件”。",
+      "fp.empty.img": "这里没有启动镜像（.img）。请打开其他文件夹，或切换到“所有文件”。",
+      "fp.emptyAll": "此文件夹是空的。",
+      "fp.noMatch": "这里没有符合搜索的内容。",
+      "fp.failed": "无法读取此文件夹。",
+      "fp.noStorage": "无法从这里列出存储内容。",
+      "fp.pick": "点一个文件来选择它",
+      "fp.use.ko": "安装",
+      "fp.use.img": "制作并加载",
       "lkm.make.r.ok": "已由 {from} 制作（{kmi}）——内核补丁：{state}",
       "lkm.make.r.pick-kmi": "此内核的名称（{rel}）中没有 KMI：请在 KMI 中选择后再制作",
       "lkm.make.r.other-kernel": "{from} 中是 {rel}，但手机运行的是 {now}：请选择当前槽位",
@@ -4550,15 +4634,178 @@
     });
   });
   document.getElementById("lkmInstallBtn").addEventListener("click", function () {
-    var b = this; b.disabled = true;
-    withBusyEl(document.getElementById("lkmOwnBox"), function () { return ksuExecBg("sh " + RKPVB_SH + " install"); }).then(function (res) {
+    var b = this;
+    openFilePicker("ko", function (path) { installFrom(path, b); });
+  });
+  function installFrom(path, b) {
+    b.disabled = true;
+    withBusyEl(document.getElementById("lkmOwnBox"), function () { return ksuExecBg("sh " + RKPVB_SH + " install " + shq(path)); }).then(function (res) {
       var o = kvOut(res.stdout), r = o.INSTALL || "copy-failed";
       b.disabled = false;
       var msg = t("lkm.inst." + r, { file: o.INSTALL_FILE || "rkpvb.ko", "for": o.INSTALL_FOR || "?", now: lkmSt.RELEASE || "?" });
       showToast(msg, r === "ok" ? 0 : 6000, r === "ok" ? "" : "RKP-09");
       loadLkmStatus();
     });
-  });
+  }
+
+  // ---- The file picker (filepick.sh, the OMK WebUI addon's own picker cut down to a path): the shared storage's
+  //      folders and the files of one kind (kind "ko": kernel objects, "img": boot images and kernels; "All files"
+  //      shows the rest), with places, sorting and search. It opens in the folder used last time, the first time in
+  //      Download. onPick(path) gets the chosen file's full path.
+  var FILEPICK = "/data/adb/modules/rkp_mfr_auto/filepick.sh";
+  var FP_SHOWN = 300;   // rows drawn at once: a folder with thousands of files stays quick
+  function fpSize(n) { return n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(n < 10240 ? 1 : 0) + " KB" : (n / 1048576).toFixed(1) + " MB"; }
+  function fpDate(sec) {
+    var d = new Date(sec * 1000), p = function (x) { return (x < 10 ? "0" : "") + x; };
+    return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes());
+  }
+  function fpParse(out) {
+    var items = [];
+    String(out || "").split("\n").forEach(function (l) {
+      var m = /^E\|(directory|regular[^|]*)\|(\d+)\|(\d+)\|\.\/(.+)$/.exec(l);
+      if (m) items.push({ dir: m[1] === "directory", size: +m[2], time: +m[3], name: m[4] });
+    });
+    return items;
+  }
+  function openFilePicker(kind, onPick) {
+    var st = { base: "", dir: "", places: [], items: [], rows: [], sel: null, all: false, key: "date", desc: true, busy: false, shown: FP_SHOWN, q: "" };
+    var run = function (args) { return ksuExec("sh " + shq(FILEPICK) + " " + args); };
+    var kv = function (out, k) { var m = new RegExp("^" + k + "=(.*)$", "m").exec(String(out || "")); return m ? m[1] : ""; };
+    var ov = document.createElement("div");
+    ov.className = "fp-overlay";
+    ov.setAttribute("role", "dialog");
+    ov.setAttribute("aria-modal", "true");
+    ov.innerHTML = '<div class="fp-head"><div class="card-title">' + escapeHtml(t("fp.title." + kind)) + '</div>' +
+      '<button type="button" class="btn-chip fp-close" aria-label="' + escapeHtml(t("fp.close")) + '">&#x2715;</button></div>' +
+      '<div class="fp-places"></div><div class="fp-crumbs"></div>' +
+      '<div class="fp-tools"><input type="search" class="search-input fp-search" autocapitalize="off" spellcheck="false" placeholder="' + escapeHtml(t("fp.search")) + '" />' +
+      '<div class="sort-row"><select class="sort-select fp-sort">' +
+      ["date", "name", "size"].map(function (k) { return '<option value="' + k + '">' + escapeHtml(t("fp.sort." + k)) + "</option>"; }).join("") +
+      '</select><button type="button" class="sort-dir-btn fp-dir"></button><button type="button" class="btn-chip fp-all"></button></div></div>' +
+      '<div class="fp-list"></div>' +
+      '<div class="fp-foot"><div class="fp-picked dim"></div><button type="button" class="btn-chip primary fp-go" disabled>' + escapeHtml(t("fp.use." + kind)) + "</button></div>";
+    var $ = function (c) { return ov.querySelector(c); };
+    var list = $(".fp-list"), picked = $(".fp-picked"), go = $(".fp-go"), search = $(".fp-search");
+    var full = function (it) { return st.dir + "/" + it.name; };
+    var note = function (text) { list.innerHTML = '<p class="fp-note">' + escapeHtml(text) + "</p>"; };
+    function onKey(e) { if (e.key === "Escape") close(); }
+    function close() {
+      document.removeEventListener("keydown", onKey);
+      if (ov.parentNode) ov.parentNode.removeChild(ov);
+      if (st.dir) run("save " + shq(st.dir) + " " + shq(st.key + "-" + (st.desc ? "desc" : "asc")));
+    }
+    function drawFoot() {
+      go.disabled = !st.sel || st.busy;
+      picked.textContent = st.sel ? st.sel.name : t("fp.pick");
+      picked.classList.toggle("dim", !st.sel);
+    }
+    function drawPlaces() {
+      $(".fp-places").innerHTML = st.places.map(function (p, i) {
+        return '<button type="button" class="btn-chip' + (st.dir === p.path ? " primary" : "") + '" data-place="' + i + '">' + escapeHtml(t("fp.place." + p.id)) + "</button>";
+      }).join("");
+    }
+    function drawCrumbs() {
+      var rel = st.dir.slice(st.base.length).split("/").filter(Boolean), h = "";
+      var seg = function (label, path, last) {
+        return '<button type="button" class="fp-crumb' + (last ? " on" : "") + '" data-path="' + escapeHtml(path) + '">' + escapeHtml(label) + "</button>";
+      };
+      h += seg(t("fp.storage"), st.base, !rel.length);
+      rel.forEach(function (name, i) { h += '<span class="fp-sep">&rsaquo;</span>' + seg(name, st.base + "/" + rel.slice(0, i + 1).join("/"), i === rel.length - 1); });
+      var c = $(".fp-crumbs");
+      c.innerHTML = h;
+      c.scrollLeft = c.scrollWidth;
+    }
+    function visible() {
+      var needle = st.q.trim().toLowerCase(), inAndroid = st.dir === st.base + "/Android";
+      var cmpName = function (a, b) { return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }); };
+      return st.items.filter(function (it) {
+        if (!st.all && it.name.charAt(0) === ".") return false;                          // hidden files only with "All files"
+        if (inAndroid && it.dir && (it.name === "data" || it.name === "obb")) return false;   // the apps' private folders
+        return !needle || it.name.toLowerCase().indexOf(needle) >= 0;
+      }).sort(function (a, b) {
+        if (a.dir !== b.dir) return a.dir ? -1 : 1;                                      // folders first
+        if (st.key === "size" && a.dir) return cmpName(a, b);
+        var v = st.key === "name" ? cmpName(a, b) : st.key === "size" ? a.size - b.size : a.time - b.time;
+        return (st.desc ? -v : v) || cmpName(a, b);
+      });
+    }
+    function drawList() {
+      var h = "", dayAgo = Date.now() / 1000 - 86400;
+      st.rows = visible();
+      if (st.dir !== st.base) h += '<button type="button" class="fp-row" data-up="1"><span class="fp-ic">&#x21A9;</span><span class="fp-name">' + escapeHtml(t("fp.up")) + "</span></button>";
+      if (!st.rows.length) {
+        h += '<p class="fp-note">' + escapeHtml(st.q.trim() ? t("fp.noMatch") : st.all ? t("fp.emptyAll") : t("fp.empty." + kind)) + "</p>";
+      }
+      st.rows.slice(0, st.shown).forEach(function (it, i) {
+        var sub = it.dir ? fpDate(it.time) : fpSize(it.size) + " · " + fpDate(it.time);
+        h += '<button type="button" class="fp-row' + (st.sel === it ? " on" : "") + '" data-i="' + i + '"><span class="fp-ic">' + (it.dir ? "&#x1F4C1;" : "&#x1F4C4;") + "</span>" +
+          '<span class="fp-text"><span class="fp-name">' + escapeHtml(it.name) + '</span><small>' + escapeHtml(sub) + "</small></span>" +
+          (!it.dir && it.time > dayAgo ? '<span class="pill info">' + escapeHtml(t("fp.new")) + "</span>" : "") + "</button>";
+      });
+      if (st.rows.length > st.shown) h += '<button type="button" class="btn-chip fp-more">' + escapeHtml(t("fp.more", { n: st.rows.length - st.shown })) + "</button>";
+      list.innerHTML = h;
+    }
+    function draw() {
+      $(".fp-dir").textContent = st.desc ? "\u2193" : "\u2191";
+      $(".fp-sort").value = st.key;
+      $(".fp-all").textContent = st.all ? t("fp.allFiles") : t("fp.only." + kind);
+      drawPlaces(); drawCrumbs(); drawList(); drawFoot();
+    }
+    function load(dir) {
+      if (st.busy) return;
+      st.busy = true; st.sel = null; st.shown = FP_SHOWN; st.q = ""; search.value = "";
+      note(t("fp.loading")); drawFoot();
+      run("list " + shq(dir) + " " + (st.all ? "all" : kind)).then(function (r) {
+        st.busy = false;
+        var shown = kv(r.stdout, "DIR");
+        if (!shown || !/^LIST=ok$/m.test(r.stdout || "")) { st.items = []; draw(); note(t("fp.failed")); return; }
+        st.dir = shown; st.items = fpParse(r.stdout);
+        draw();
+      });
+    }
+    $(".fp-close").addEventListener("click", close);
+    $(".fp-places").addEventListener("click", function (e) {
+      var b = e.target.closest("[data-place]");
+      if (b) load(st.places[+b.getAttribute("data-place")].path);
+    });
+    $(".fp-crumbs").addEventListener("click", function (e) {
+      var b = e.target.closest(".fp-crumb");
+      if (b && !b.classList.contains("on")) load(b.getAttribute("data-path"));
+    });
+    list.addEventListener("click", function (e) {
+      if (st.busy) return;
+      if (e.target.closest(".fp-more")) { st.shown += FP_SHOWN; drawList(); return; }
+      if (e.target.closest("[data-up]")) { load(st.dir.slice(0, st.dir.lastIndexOf("/")) || st.base); return; }
+      var row = e.target.closest("[data-i]");
+      if (!row) return;
+      var it = st.rows[+row.getAttribute("data-i")];
+      if (!it) return;
+      if (it.dir) { load(full(it)); return; }
+      st.sel = st.sel === it ? null : it;
+      drawList(); drawFoot();
+    });
+    search.addEventListener("input", function () { st.q = search.value; st.shown = FP_SHOWN; drawList(); });
+    $(".fp-sort").addEventListener("change", function () { st.key = this.value; st.desc = st.key !== "name"; draw(); });
+    $(".fp-dir").addEventListener("click", function () { st.desc = !st.desc; draw(); });
+    $(".fp-all").addEventListener("click", function () { if (st.busy) return; st.all = !st.all; load(st.dir); });
+    go.addEventListener("click", function () {
+      if (!st.sel || st.busy) return;
+      var path = full(st.sel);
+      close();
+      onPick(path);
+    });
+    document.body.appendChild(ov);
+    document.addEventListener("keydown", onKey);
+    note(t("fp.loading")); drawFoot();
+    run("where").then(function (w) {
+      st.base = kv(w.stdout, "BASE");
+      if (!st.base) { $(".fp-places").innerHTML = ""; $(".fp-crumbs").innerHTML = ""; note(t("fp.noStorage")); return; }
+      String(w.stdout).split("\n").forEach(function (l) { var m = /^PLACE=([a-z]+)\|(.+)$/.exec(l); if (m) st.places.push({ id: m[1], path: m[2] }); });
+      var sm = /^(date|name|size)-(asc|desc)$/.exec(kv(w.stdout, "SORT"));
+      if (sm) { st.key = sm[1]; st.desc = sm[2] === "desc"; }
+      load(kv(w.stdout, "START") || st.base);
+    });
+  }
   document.getElementById("lkmRemoveBtn").addEventListener("click", function () {
     ksuExec("sh " + RKPVB_SH + " remove").then(function () { showToast(t("lkm.removed")); loadLkmStatus(); });
   });
@@ -4577,10 +4824,9 @@
       var lab = i === 0 && st.SLOT ? t("lkm.make.active", { part: p }) : p;
       ph += '<option value="' + escapeHtml(p) + '">' + escapeHtml(lab) + "</option>";
     });
-    if (!ph) ph = '<option value="">' + escapeHtml(t("lkm.make.noPart")) + "</option>";
-    ps.innerHTML = ph;
-    if (keep && parts.indexOf(keep) >= 0) ps.value = keep;
-    document.getElementById("lkmMakeBtn").disabled = !parts.length || !kmis.length;
+    ps.innerHTML = ph + '<option value="file">' + escapeHtml(t("lkm.make.file")) + "</option>";
+    if (keep && (keep === "file" || parts.indexOf(keep) >= 0)) ps.value = keep;
+    document.getElementById("lkmMakeBtn").disabled = !kmis.length;
   }
   document.getElementById("lkmKmiSel").addEventListener("change", function () {
     var v = this.value;
@@ -4592,6 +4838,7 @@
   });
   document.getElementById("lkmMakeBtn").addEventListener("click", function () {
     var b = this, from = document.getElementById("lkmPartSel").value;
+    if (from === "file") { openFilePicker("img", function (path) { makeFrom(path, b); }); return; }
     if (!/^(init_)?boot(_[ab])?$/.test(from)) { showToast(t("lkm.make.r.bad-source")); return; }
     makeFrom(from, b);
   });
