@@ -63,12 +63,17 @@ pick_toolchain() {
   [[ "$VERSION" =~ based\ on\ (r[0-9]+[a-z0-9]*) ]] && CLANG_REV=${BASH_REMATCH[1]}
   [[ "$VERSION" =~ LLD\ [0-9] ]] && USES_LLD=1
   case "$TOOLCHAIN" in
-    auto)   if [[ $CC_FAMILY == clang ]]; then TOOLCHAIN_ID=${CLANG_REV:+aosp-clang-$CLANG_REV}; TOOLCHAIN_ID=${TOOLCHAIN_ID:-system-clang}
+    auto)   if [[ $CC_FAMILY == clang ]]; then
+              TOOLCHAIN_ID=${CLANG_REV:+aosp-clang-$CLANG_REV}
+              # "Proton clang version 13.0.0 (...)" has no "based on rNNNNNN": it is kdrag0n's Proton clang build
+              [[ -z "$TOOLCHAIN_ID" && "$VERSION" == *"Proton clang"* ]] && TOOLCHAIN_ID=proton-clang
+              TOOLCHAIN_ID=${TOOLCHAIN_ID:-system-clang}
             else TOOLCHAIN_ID=aosp-gcc-4.9; fi ;;
+    proton|proton-clang) CC_FAMILY=clang; TOOLCHAIN_ID=proton-clang ;;
     system|system-clang) CC_FAMILY=clang; TOOLCHAIN_ID=system-clang ;;
     gcc|system-gcc)      CC_FAMILY=gcc;   TOOLCHAIN_ID=system-gcc ;;
     clang-r*|r*)         CC_FAMILY=clang; CLANG_REV=r${TOOLCHAIN#*r}; TOOLCHAIN_ID=aosp-clang-$CLANG_REV ;;
-    *) die "TOOLCHAIN must be auto, system-clang, system-gcc or clang-rNNNNNN (got '$TOOLCHAIN')" ;;
+    *) die "TOOLCHAIN must be auto, proton-clang, system-clang, system-gcc or clang-rNNNNNN (got '$TOOLCHAIN')" ;;
   esac
 }
 
@@ -141,6 +146,27 @@ get_aosp_clang() {
   return 1
 }
 
+# Proton clang (kdrag0n): what many community 4.x kernels are built with. Kept in $WORK, not in the cached toolchain
+# folder, so the big checkout is not saved to the cache on every run.
+get_proton_clang() {
+  local dir="$WORK/proton-clang" f
+  if [[ ! -x "$dir/bin/clang" ]]; then
+    rm -rf "$dir"
+    if git clone -q --depth 1 https://github.com/kdrag0n/proton-clang "$dir" 2>/dev/null && [[ -x "$dir/bin/clang" ]]; then
+      rm -rf "$dir/.git"
+    else
+      rm -rf "$dir"; return 1
+    fi
+  fi
+  # Only the LLVM tools go on PATH. Proton's own GNU ld/as are old and cannot read this runner's glibc
+  # ("unknown type [0x13] section .relr.dyn"), which breaks the kernel's host tools if they come first.
+  rm -rf "$dir/llvm-bin"; mkdir -p "$dir/llvm-bin"
+  for f in "$dir"/bin/clang* "$dir"/bin/ld.lld "$dir"/bin/lld* "$dir"/bin/llvm-*; do
+    [[ -e "$f" ]] && ln -sf "$f" "$dir/llvm-bin/${f##*/}"
+  done
+  echo "$dir"
+}
+
 # AOSP GCC 4.9 (what pre-clang Android kernels were built with), from LineageOS' copy on GitHub.
 get_aosp_gcc() {
   local dir="$TC_DIR/aarch64-linux-android-4.9"
@@ -180,10 +206,13 @@ setup_toolchain() {
     d=""
     if [[ $TOOLCHAIN_ID == aosp-clang-* ]]; then
       d=$(get_aosp_clang "$CLANG_REV") || { warn "AOSP clang $CLANG_REV could not be downloaded; using the runner's clang instead (fine for most kernels)."; d=""; }
+    elif [[ $TOOLCHAIN_ID == proton-clang ]]; then
+      d=$(get_proton_clang) || { warn "Proton clang could not be downloaded; using the runner's clang instead."; d=""; }
     fi
     if [[ -z "$d" ]]; then d=$(system_clang_dir) || die "no clang on this runner"; TOOLCHAIN_USED="system clang ($("$d/bin/clang" --version | head -n 1))"
+    elif [[ $TOOLCHAIN_ID == proton-clang ]]; then TOOLCHAIN_USED="Proton clang ($("$d/bin/clang" --version | head -n 1))"
     else TOOLCHAIN_USED="AOSP clang $CLANG_REV"; fi
-    export PATH="$d/bin:$PATH"
+    if [[ -d "$d/llvm-bin" ]]; then export PATH="$d/llvm-bin:$PATH"; else export PATH="$d/bin:$PATH"; fi
     # GNU binutils for kernels that still assemble and link with them (most 4.x clang kernels)
     local x; x=$(cross_dir)
     MAKEV+=(CC=clang CLANG_TRIPLE=aarch64-linux-gnu- "CROSS_COMPILE=$x/aarch64-linux-gnu-")
@@ -262,6 +291,41 @@ fetch_source() {
 }
 
 # ---- configure, build, check -------------------------------------------------
+# Some trees get KernelSU linked in by their own build workflow: drivers/Kconfig already says
+# source "drivers/kernelsu/Kconfig", but the folder only exists after that workflow's symlink, so kconfig stops with
+# "can't open file". This build never compiles KernelSU; it needs the option names to exist so the phone's own
+# CONFIG_KSU* values stay in the config. Make each missing Kconfig a stub that declares those (and nothing else).
+# $1 is the make target to run (olddefconfig, or the DEFCONFIG).
+KCONFIG_STUBS=()
+run_kconfig() {
+  local tgt=$1 i out f src t
+  for i in 1 2 3 4 5 6 7 8; do
+    if out=$(make -s -C "$KSRC" O="$O" "${MAKEV[@]}" "$tgt" 2>&1 </dev/null); then return 0; fi
+    f=$(printf '%s\n' "$out" | sed -n "s/.*can't open file \"\([^\"]*\)\".*/\1/p" | head -n 1)
+    if [[ -z "$f" || -e "$KSRC/$f" || "$f" == /* || "$f" == *..* ]]; then printf '%s\n' "$out" | tail -n 15 >&2; return 1; fi
+    mkdir -p "$(dirname "$KSRC/$f")"
+    src=$O/.config; [[ -f "$WORK/config.phone" ]] && src=$WORK/config.phone
+    {
+      echo "# stub made by build.sh: $f is not in the source tree (the tree's own build workflow links it in)"
+      case "$f" in
+        *kernelsu*|*ksu*|*KernelSU*)
+          { grep -hoE '^(# )?CONFIG_KSU[A-Z0-9_]*(=.*| is not set)$' "$src" 2>/dev/null || true; } | while IFS= read -r l; do
+            n=${l#\# }; n=${n#CONFIG_}; n=${n%% *}; n=${n%%=*}
+            case "$l" in
+              *=\"*) t=string ;;
+              *=[0-9]*) t=int ;;
+              *) t=bool ;;
+            esac
+            printf 'config %s\n\t%s "%s"\n' "$n" "$t" "$n"
+          done | awk '!seen[$0]++' ;;
+      esac
+    } > "$KSRC/$f"
+    KCONFIG_STUBS+=("$f")
+    echo "kconfig: $f is not in the source tree, made a stub for it" >&2
+  done
+  return 1
+}
+
 build_config() {
   O="$WORK/obj"; rm -rf "$O"; mkdir -p "$O"
   if [[ "$(dval CONFIG)" == gzip-base64 ]]; then
@@ -270,10 +334,10 @@ build_config() {
     cp "$O/.config" "$WORK/config.phone"
     CONFIG_FROM="the phone (/proc/config.gz)"
   else
-    make -s -C "$KSRC" O="$O" "${MAKEV[@]}" "$DEFCONFIG" || die "make $DEFCONFIG failed"
+    run_kconfig "$DEFCONFIG" || die "make $DEFCONFIG failed"
     CONFIG_FROM="$DEFCONFIG"
   fi
-  make -s -C "$KSRC" O="$O" "${MAKEV[@]}" olddefconfig >/dev/null 2>&1 || make -s -C "$KSRC" O="$O" "${MAKEV[@]}" oldconfig </dev/null >/dev/null 2>&1 || true
+  run_kconfig olddefconfig || make -s -C "$KSRC" O="$O" "${MAKEV[@]}" oldconfig </dev/null >/dev/null 2>&1 || true
   # Options the toolchain here could not keep (olddefconfig drops what a compiler cannot do): any that shape
   # task_struct or the calling convention can make the object refuse to load (layout check) or misbehave.
   if [[ -f "$WORK/config.phone" ]]; then
@@ -322,6 +386,7 @@ write_output() {
     echo "source: $KERNEL_SOURCE${KERNEL_REF:+ @ $KERNEL_REF}${KERNEL_DIR:+ ($KERNEL_DIR)}, Linux $SRC_VER"
     echo "config: $CONFIG_FROM"
     echo "toolchain: $TOOLCHAIN_USED"
+    ((${#KCONFIG_STUBS[@]})) && echo "kconfig stubs: ${KCONFIG_STUBS[*]}"
     echo "module source: $(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo '?')"
     if ((${#WARNINGS[@]})); then echo "warnings:"; printf '  - %s\n' "${WARNINGS[@]}"; fi
   } > "$OUT/build-info.txt"
