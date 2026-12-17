@@ -216,6 +216,18 @@ Objects are built on GitHub-hosted runners (this repo is public):
 Nothing is committed prebuilt; the committed tree carries only sources and
 `module/lkm/ko/.gitkeep`.
 
+### Custom GKI kernels (KMI by hand, or made from the boot image)
+
+A custom kernel from a GKI branch whose `uname -r` leaves out the KMI gets no object
+from the automatic choice. `rkpvb_lkm.sh setkmi <kmi>` pins one of the built-in
+objects instead (`/data/adb/rkp_mfr_auto.vb_lkm_kmi`). `rkpvb_lkm.sh make <partition|file>`
+reads the kernel out of the boot image (header v0 to v4; LZ4 unpacked by the helper,
+gzip by the phone's zcat; init_boot carries none, so its slot's boot is read), takes
+its release and the module vermagic string from the kernel image, refuses a kernel
+that is not the running one, and writes the KMI's built-in object again with that
+exact vermagic (`rkpvb_va --ko-vermagic`, the same .modinfo rewrite lkmloader does)
+at every load, so the made object never goes stale across module updates.
+
 ### Other kernels (a fork builds its own)
 
 Every other kernel (non-GKI 4.9 to 5.4, custom configs, KMIs newer than the

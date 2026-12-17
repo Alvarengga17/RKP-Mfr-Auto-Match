@@ -11,7 +11,7 @@ SH=module/rkpvb_lkm.sh
 # --- the helper's object check, built for this host -------------------------------------------------------------------
 CC=$(command -v cc || command -v gcc || command -v clang)
 if [ -z "$CC" ]; then echo "SKIP rkpvb_custom (no C compiler)"; exit 0; fi
-"$CC" -std=c11 -D_GNU_SOURCE -O1 -o "$T/rkpvb_va" lkm/helper/jni/rkpvb_va.c || { echo "FAIL helper does not compile"; exit 1; }
+"$CC" -std=c11 -D_GNU_SOURCE -O1 -o "$T/rkpvb_va" lkm/helper/jni/rkpvb_va.c lkm/helper/jni/rkpvb_kimg.c || { echo "FAIL helper does not compile"; exit 1; }
 # fake kernel objects: a .modinfo section is all the check reads
 mk() {  # mk <out> <compiler and flags...> -- name vermagic
   out=$1; shift; cc=$1; shift

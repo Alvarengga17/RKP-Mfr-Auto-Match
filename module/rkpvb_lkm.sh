@@ -33,7 +33,14 @@
 #   dump                write rkpvb-kernel-info.txt to Download: what a fork needs to build an object for this kernel
 #   install [file]      take your own object (default: the newest rkpvb*.ko in Download) after checking it is an
 #                       arm64 rkpvb object built for exactly this kernel
-#   remove              delete your own object (the built-in one is used again, if there is one)
+#   remove              delete your own object and a made one (the built-in one is used again, if there is one)
+#   kmis                the KMIs the module has an object for, the detected one and the one you chose
+#   setkmi <kmi|auto>   choose the KMI whose built-in object loads (custom GKI kernels whose name leaves it out), or
+#                       go back to detecting it from uname -r
+#   parts               the boot partitions there are (boot, init_boot; per slot), active slot first
+#   make <part|file>    make the object from a boot image (a partition above, or an image file): read its kernel, take
+#                       the built-in object of its KMI, give it that kernel's exact vermagic, and load it. init_boot
+#                       holds no kernel: its slot's boot is read. Only the kernel that runs now can be made for.
 #
 # Hot (un)load: load and unload may be run at any time after boot; the object
 # arms Duck's threads at once (and every new one) and a plain unload removes it
@@ -64,12 +71,26 @@ VB_APPS="$ADB_DIR/rkp_mfr_auto.vb_apps"          # apps picked for the boot-stat
 VB_APPS_OFF="$ADB_DIR/rkp_mfr_auto.vb_apps_off"  # exists: per-app boot state switched off in Settings (Duck only; the
                                                  # picks stay in $VB_APPS for when it is switched on again)
 
-detect_kmi() {
-  _r=$(uname -r)
-  _ver=$(printf '%s' "$_r" | grep -oE '^[0-9]+\.[0-9]+' | head -n 1)
-  _and=$(printf '%s' "$_r" | grep -oE 'android[0-9]+' | head -n 1)
+# "5.10.226-android12-9-..." -> android12-5.10; empty when the release does not say (custom kernels often drop it)
+kmi_of() {
+  _ver=$(printf '%s' "$1" | grep -oE '^[0-9]+\.[0-9]+' | head -n 1)
+  _and=$(printf '%s' "$1" | grep -oE 'android[0-9]+' | head -n 1)
   [ -n "$_ver" ] && [ -n "$_and" ] && printf '%s-%s' "$_and" "$_ver"
 }
+detect_kmi() { kmi_of "${RKPVB_TEST_RELEASE:-$(uname -r)}"; }
+valid_kmi() {
+  case "$1" in android[0-9]*-[0-9]*.[0-9]*) ;; *) return 1 ;; esac
+  case "$1" in *[!a-z0-9.-]*|*..*) return 1 ;; esac
+}
+# the KMIs with a built-in object, sorted
+builtin_kmis() { for _f in "$KODIR"/*.ko; do [ -f "$_f" ] && { _n=${_f##*/}; printf '%s\n' "${_n%.ko}"; }; done | sort | tr '\n' ' ' | sed 's/ $//'; }
+# the KMI you chose, when the module still has its object
+pinned_kmi() {
+  _p=$(head -n 1 "$KMI_PICK" 2>/dev/null)
+  valid_kmi "$_p" && [ -f "$KODIR/$_p.ko" ] && printf '%s' "$_p"
+}
+# the KMI a load uses: yours, else the detected one
+effective_kmi() { _e=$(pinned_kmi); [ -n "$_e" ] && { printf '%s' "$_e"; return; }; detect_kmi; }
 
 detect_abi() {
   case "$(uname -m)" in
@@ -82,6 +103,13 @@ detect_abi() {
 # Your own object (built in a fork, docs/custom-lkm.md). Outside the module folder so module updates keep it.
 LKMDIR="$ADB_DIR/rkp_mfr_auto_lkm"
 CUSTOM_KO="$LKMDIR/custom.ko"
+# The KMI you chose (setkmi): its built-in object loads whatever uname -r says
+KMI_PICK="$ADB_DIR/rkp_mfr_auto.vb_lkm_kmi"
+# Made from a boot image (make): where from, and the vermagic of that kernel. The object itself (made.ko) is written
+# again from the built-in one at every load, so a module update never leaves an older copy in use.
+MADE_SRC="$LKMDIR/made.src"
+MADE_VM="$LKMDIR/made.vermagic"
+MADE_KO="$LKMDIR/made.ko"
 DL_DIR="${RKPVB_TEST_DL:-/sdcard/Download}"
 DUMP_NAME="rkpvb-kernel-info.txt"
 
@@ -179,10 +207,18 @@ pick_ko() {
     if [ "$(ko_release "$_ko")" != "$(kernel_release)" ]; then echo "RKPVB_STATE=custom-mismatch"; return 1; fi
     return 0
   fi
-  _kmi=$(detect_kmi)
+  _kmi=$(effective_kmi)
   if [ -z "$_kmi" ]; then echo "RKPVB_STATE=no-kmi"; return 1; fi
   _ko="$KODIR/$_kmi.ko"
   if [ ! -f "$_ko" ]; then echo "RKPVB_STATE=no-ko"; return 1; fi
+  # made from the boot image: the same object with this kernel's exact vermagic, while that kernel still runs (after a
+  # kernel update the plain one loads and lkmloader fits its vermagic, as for any other)
+  if [ -f "$MADE_VM" ]; then
+    _vm=$(head -n 1 "$MADE_VM" 2>/dev/null)
+    if [ "${_vm%% *}" = "$(kernel_release)" ] && run_helper --ko-vermagic "$_ko" "$MADE_KO" "$_vm" 2>/dev/null | grep -q '^KOV=ok'; then
+      _ko="$MADE_KO"
+    fi
+  fi
 }
 
 cmd_load() {
@@ -295,8 +331,13 @@ cmd_unload() {
 }
 
 cmd_status() {
-  _kmi=$(detect_kmi)
+  _kmi=$(effective_kmi)
   echo "RKPVB_KMI=$_kmi"
+  echo "RKPVB_KMI_AUTO=$(detect_kmi)"
+  echo "RKPVB_KMI_PICK=$(pinned_kmi)"
+  echo "RKPVB_KMIS=$(builtin_kmis)"
+  echo "RKPVB_SLOT=$(slot)"
+  echo "RKPVB_PARTS=$(list_parts | tr '\n' ' ' | sed 's/ $//')"
   echo "RKPVB_RELEASE=$(kernel_release)"
   echo "RKPVB_ABI=$(detect_abi)"
   # which object a load uses: yours (and the kernel it was built for), the built-in one, or none
@@ -307,7 +348,13 @@ cmd_status() {
     echo "RKPVB_CUSTOM_FROM=$(head -n 1 "$LKMDIR/custom.src" 2>/dev/null)"
   elif [ -n "$_kmi" ] && [ -f "$KODIR/$_kmi.ko" ]; then
     echo "RKPVB_KO=$KODIR/$_kmi.ko"
-    echo "RKPVB_SRC=builtin"
+    if [ -f "$MADE_SRC" ]; then
+      echo "RKPVB_SRC=made"
+      echo "RKPVB_MADE_FROM=$(head -n 1 "$MADE_SRC" 2>/dev/null)"
+      _mv=$(head -n 1 "$MADE_VM" 2>/dev/null); echo "RKPVB_MADE_FOR=${_mv%% *}"
+    else
+      echo "RKPVB_SRC=builtin"
+    fi
   else
     echo "RKPVB_KO="
     echo "RKPVB_SRC=none"
@@ -352,13 +399,97 @@ cmd_install() {
   mkdir -p "$LKMDIR" && cp -f "$_f" "$CUSTOM_KO.new" && chmod 0600 "$CUSTOM_KO.new" && mv -f "$CUSTOM_KO.new" "$CUSTOM_KO" \
     || { rm -f "$CUSTOM_KO.new"; echo "RKPVB_INSTALL=copy-failed"; return 1; }
   echo "${_f##*/}" > "$LKMDIR/custom.src"
+  rm -f "$MADE_SRC" "$MADE_VM" "$MADE_KO"
   echo "RKPVB_INSTALL=ok"
 }
 
 cmd_remove() {
-  rm -f "$CUSTOM_KO" "$LKMDIR/custom.src"
+  rm -f "$CUSTOM_KO" "$LKMDIR/custom.src" "$MADE_SRC" "$MADE_VM" "$MADE_KO"
   rmdir "$LKMDIR" 2>/dev/null
   echo "RKPVB_REMOVE=ok"
+}
+
+cmd_setkmi() {
+  case "$1" in
+    auto|'') rm -f "$KMI_PICK"; echo "RKPVB_SETKMI=ok" ;;
+    *)
+      valid_kmi "$1" || { echo "RKPVB_SETKMI=bad"; return 1; }
+      [ -f "$KODIR/$1.ko" ] || { echo "RKPVB_SETKMI=no-ko"; return 1; }
+      printf '%s\n' "$1" > "$KMI_PICK" && chmod 0644 "$KMI_PICK" 2>/dev/null
+      echo "RKPVB_SETKMI=ok" ;;
+  esac
+}
+
+# The active slot ("_a", "_b"; empty on a phone without slots)
+slot() { printf '%s' "${RKPVB_TEST_SLOT-$(getprop ro.boot.slot_suffix 2>/dev/null)}"; }
+# a partition's block device, from the by-name links
+part_dev() {
+  for _d in ${RKPVB_TEST_BYNAME:-/dev/block/by-name /dev/block/bootdevice/by-name $(ls -d /dev/block/platform/*/by-name /dev/block/platform/*/*/by-name 2>/dev/null)}; do
+    [ -e "$_d/$1" ] && { printf '%s' "$_d/$1"; return 0; }
+  done
+  return 1
+}
+# the boot partitions there are: the active slot's first
+list_parts() {
+  _s=$(slot); _o=""
+  case "$_s" in _a) _o=_b ;; _b) _o=_a ;; esac
+  for _p in "boot$_s" "init_boot$_s" ${_o:+"boot$_o" "init_boot$_o"} boot init_boot boot_a init_boot_a boot_b init_boot_b; do
+    case " $_seen " in *" $_p "*) continue ;; esac
+    _seen="$_seen $_p"
+    part_dev "$_p" >/dev/null && printf '%s\n' "$_p"
+  done
+  _seen=""
+}
+kv_of() { printf '%s\n' "$2" | sed -n "s/^$1=//p" | head -n 1; }
+
+cmd_make() {
+  _src=$1; _kp=""
+  case "$_src" in
+    boot|boot_a|boot_b|init_boot|init_boot_a|init_boot_b)
+      _kp=${_src#init_}                 # init_boot holds no kernel: its slot's boot does
+      _img=$(part_dev "$_kp") || { echo "RKPVB_MAKE=no-part"; return 1; }
+      _label=$_src ;;
+    /*)
+      [ -f "$_src" ] || { echo "RKPVB_MAKE=no-file"; return 1; }
+      _img=$_src; _label=${_src##*/} ;;
+    *) echo "RKPVB_MAKE=bad-source"; return 1 ;;
+  esac
+  echo "RKPVB_MAKE_FROM=$_label"
+  [ -n "$_kp" ] && [ "$_kp" != "$_src" ] && echo "RKPVB_MAKE_KERNEL_FROM=$_kp"
+  mkdir -p "$LKMDIR" 2>/dev/null
+  _k="$LKMDIR/kernel.tmp"
+  _r=$(run_helper --kimg "$_img" "$_k")
+  case "$(kv_of KIMG "$_r")" in
+    ok) ;;
+    nokernel) rm -f "$_k"; echo "RKPVB_MAKE=no-kernel"; return 1 ;;
+    readfail) rm -f "$_k"; echo "RKPVB_MAKE=read-failed"; return 1 ;;
+    *) rm -f "$_k"; echo "RKPVB_MAKE=not-boot"; return 1 ;;
+  esac
+  if [ "$(kv_of KIMG_COMP "$_r")" = gzip ]; then
+    if gz_cat "$_k" > "$_k.raw" && [ -s "$_k.raw" ]; then mv -f "$_k.raw" "$_k"; else rm -f "$_k" "$_k.raw"; echo "RKPVB_MAKE=unpack-failed"; return 1; fi
+  fi
+  _v=$(run_helper --kver "$_k"); rm -f "$_k"
+  _rel=$(kv_of KVER_RELEASE "$_v"); _vm=$(kv_of KVER_VERMAGIC "$_v")
+  [ -n "$_rel" ] || { echo "RKPVB_MAKE=no-version"; return 1; }
+  echo "RKPVB_MAKE_RELEASE=$_rel"
+  # only the kernel that runs now can take the object (not the other slot's after an OTA, not another phone's)
+  [ "$_rel" = "$(kernel_release)" ] || { echo "RKPVB_MAKE=other-kernel"; return 1; }
+  _kmi=$(pinned_kmi); [ -n "$_kmi" ] || _kmi=$(kmi_of "$_rel")
+  [ -n "$_kmi" ] || { echo "RKPVB_MAKE=pick-kmi"; return 1; }
+  echo "RKPVB_MAKE_KMI=$_kmi"
+  [ -f "$KODIR/$_kmi.ko" ] || { echo "RKPVB_MAKE=no-ko"; return 1; }
+  if [ -n "$_vm" ]; then
+    run_helper --ko-vermagic "$KODIR/$_kmi.ko" "$MADE_KO" "$_vm" 2>/dev/null | grep -q '^KOV=ok' || { echo "RKPVB_MAKE=write-failed"; return 1; }
+    printf '%s\n' "$_vm" > "$MADE_VM"
+  else
+    rm -f "$MADE_VM" "$MADE_KO"         # no vermagic found: lkmloader fits it at load, as for the plain object
+  fi
+  echo "RKPVB_MAKE_VERMAGIC=$_vm"
+  printf '%s\n' "$_label" > "$MADE_SRC"
+  printf '%s\n' "$_kmi" > "$KMI_PICK"      # the KMI it was made for stays chosen
+  rm -f "$CUSTOM_KO" "$LKMDIR/custom.src"   # it takes the place of an installed object of your own
+  echo "RKPVB_MAKE=ok"
+  cmd_load 0
 }
 
 # gunzip to stdout with whatever this phone has.
@@ -461,6 +592,10 @@ case "$1" in
   dump)    cmd_dump ;;
   install) cmd_install "$2" ;;
   remove)  cmd_remove ;;
-  *) echo "usage: rkpvb_lkm.sh kmi|va|load [debug]|boot|unload|status|sync|dump|install [file]|remove" >&2; exit 2 ;;
+  kmis)    echo "RKPVB_KMIS=$(builtin_kmis)"; echo "RKPVB_KMI_AUTO=$(detect_kmi)"; echo "RKPVB_KMI_PICK=$(pinned_kmi)" ;;
+  setkmi)  cmd_setkmi "$2" ;;
+  parts)   echo "RKPVB_SLOT=$(slot)"; list_parts | sed 's/^/RKPVB_PART=/' ;;
+  make)    cmd_make "$2" ;;
+  *) echo "usage: rkpvb_lkm.sh kmi|va|load [debug]|boot|unload|status|sync|dump|install [file]|remove|kmis|setkmi <kmi|auto>|parts|make <part|file>" >&2; exit 2 ;;
 esac
 exit 0

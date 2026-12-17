@@ -1079,20 +1079,39 @@
           </div>
           <label class="switch"><input type="checkbox" id="lkmAutoToggle" /><span class="slider"></span></label>
         </div>
-        <!-- non-GKI and custom kernels: dump this kernel's info, build in a fork (custom-lkm.yml), install the result -->
+        <!-- the kernel object: the built-in one of the detected KMI or of the one you choose (custom GKI kernels whose
+             name leaves it out), one made from the boot image for this exact kernel, or your own built in a fork -->
         <div id="lkmOwnBox" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border);">
-          <div class="setting-title" data-i18n="lkm.own.title">Other kernels: build your own object</div>
-          <div class="setting-desc" style="margin-top:2px;" data-i18n="lkm.own.desc">For a kernel the module ships no object for (non-GKI or custom): dump this kernel's info, build the object in your GitHub fork, then install it here.</div>
+          <div class="setting-title" data-i18n="lkm.obj.title">Kernel object</div>
           <div class="kv-row" style="margin-top:6px;">
             <span class="kv-key" data-i18n="lkm.own.object">Object</span>
             <span class="kv-val" id="lkmSrc">-</span>
           </div>
-          <div class="setting-desc" id="lkmDumpResult" style="display:none;margin-top:6px;"></div>
-          <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;">
-            <button type="button" class="btn-chip" id="lkmDumpBtn" data-i18n="lkm.own.dump">Dump kernel info</button>
-            <button type="button" class="btn-chip" id="lkmInstallBtn" data-i18n="lkm.own.install">Install from Download</button>
-            <button type="button" class="btn-chip" id="lkmRemoveBtn" style="display:none;" data-i18n="lkm.own.remove">Remove mine</button>
-            <button type="button" class="btn-chip" id="lkmGuideBtn" data-i18n="lkm.own.guide">Guide</button>
+          <div class="setting-row" style="margin-top:8px;align-items:center;">
+            <div>
+              <div class="setting-title" data-i18n="lkm.kmi.title">KMI</div>
+              <div class="setting-desc" data-i18n="lkm.kmi.desc">Auto reads it from the kernel's name. Custom GKI kernels often leave it out: choose yours.</div>
+            </div>
+            <select id="lkmKmiSel" class="sort-select" style="flex:none;max-width:55%;" aria-label="KMI"></select>
+          </div>
+          <div style="margin-top:12px;">
+            <div class="setting-title" data-i18n="lkm.make.title">Make from the boot image</div>
+            <div class="setting-desc" data-i18n="lkm.make.desc">Reads the kernel in the partition you pick (init_boot holds none: its slot's boot is read), fits the object of its KMI to that exact kernel and loads it.</div>
+            <div class="manual-row">
+              <select id="lkmPartSel" class="sort-select" style="flex:1;min-width:0;" aria-label="Boot image"></select>
+              <button type="button" class="btn-chip primary" id="lkmMakeBtn" data-i18n="lkm.make.btn">Make &amp; load</button>
+            </div>
+          </div>
+          <div style="margin-top:12px;">
+            <div class="setting-title" data-i18n="lkm.own.title">Other kernels: build your own object</div>
+            <div class="setting-desc" style="margin-top:2px;" data-i18n="lkm.own.desc">For a kernel the module ships no object for (non-GKI or custom): dump this kernel's info, build the object in your GitHub fork, then install it here.</div>
+            <div class="setting-desc" id="lkmDumpResult" style="display:none;margin-top:6px;"></div>
+            <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;">
+              <button type="button" class="btn-chip" id="lkmDumpBtn" data-i18n="lkm.own.dump">Dump kernel info</button>
+              <button type="button" class="btn-chip" id="lkmInstallBtn" data-i18n="lkm.own.install">Install from Download</button>
+              <button type="button" class="btn-chip" id="lkmRemoveBtn" style="display:none;" data-i18n="lkm.own.remove">Remove mine</button>
+              <button type="button" class="btn-chip" id="lkmGuideBtn" data-i18n="lkm.own.guide">Guide</button>
+            </div>
           </div>
         </div>
       </div>
@@ -1591,6 +1610,9 @@
       "lkm.own.remove": "Remove mine",
       "lkm.own.guide": "Guide",
       "lkm.src.builtin": "built in ({kmi})",
+      "lkm.src.builtinPick": "built in ({kmi}, chosen by you)",
+      "lkm.src.made": "made from {from} ({kmi})",
+      "lkm.src.madeOld": "made from {from} for {for}: this phone now runs {now}, make it again",
       "lkm.src.custom": "yours, built for {rel}",
       "lkm.src.customOld": "yours, built for {rel} — this phone runs {now}: rebuild it",
       "lkm.src.none": "none for this kernel ({rel})",
@@ -1613,6 +1635,32 @@
       "lkm.inst.wrong-kernel": "{file} was built for {for}, this phone runs {now}: build it from this phone's dump",
       "lkm.inst.copy-failed": "Could not copy {file}",
       "lkm.removed": "Your object was removed",
+      "lkm.obj.title": "Kernel object",
+      "lkm.kmi.title": "KMI",
+      "lkm.kmi.desc": "Auto reads it from the kernel's name. Custom GKI kernels often leave it out: choose yours.",
+      "lkm.kmi.auto": "Auto ({kmi})",
+      "lkm.kmi.autoNone": "Auto (not in the name)",
+      "lkm.kmi.set": "KMI {kmi}: used from the next load (tap Load now)",
+      "lkm.kmi.setAuto": "KMI: detected from the kernel's name again",
+      "lkm.kmi.failed": "Could not set the KMI",
+      "lkm.make.title": "Make from the boot image",
+      "lkm.make.desc": "Reads the kernel in the partition you pick (init_boot holds none: its slot's boot is read), fits the object of its KMI to that exact kernel and loads it.",
+      "lkm.make.btn": "Make & load",
+      "lkm.make.active": "{part} (active slot)",
+      "lkm.make.noPart": "No boot partition found",
+      "lkm.make.r.ok": "Made from {from} ({kmi}) — kernel patch: {state}",
+      "lkm.make.r.pick-kmi": "This kernel's name ({rel}) does not say its KMI: choose it under KMI, then make again",
+      "lkm.make.r.other-kernel": "{from} holds {rel}, but the phone runs {now}: pick the active slot",
+      "lkm.make.r.no-kernel": "That image holds no kernel (an init_boot): pick boot, or a boot image",
+      "lkm.make.r.not-boot": "That is not a boot image or a kernel",
+      "lkm.make.r.read-failed": "Could not read {from}",
+      "lkm.make.r.unpack-failed": "Could not unpack the kernel in {from}",
+      "lkm.make.r.no-version": "No kernel version found in {from}",
+      "lkm.make.r.no-ko": "The module has no object for {kmi}: build your own (Guide)",
+      "lkm.make.r.write-failed": "Could not write the object",
+      "lkm.make.r.no-part": "No partition {from} on this phone",
+      "lkm.make.r.no-file": "{from} is gone",
+      "lkm.make.r.bad-source": "Pick a boot partition",
       "lkm.st.customMismatch": "your object was built for another kernel: rebuild it from a new dump",
       "lkm.status": "Kernel patch",
       "lkm.load": "Load now",
@@ -1634,7 +1682,7 @@
       "lkm.st.loadedInsmod": "loaded via insmod",
       "lkm.st.off": "not loaded",
       "lkm.st.noDuck": "none of the apps to patch is installed",
-      "lkm.st.noKmi": "could not detect this kernel's KMI",
+      "lkm.st.noKmi": "could not detect this kernel's KMI: choose it under Kernel object",
       "lkm.st.noKo": "no kernel object for this device — build in CI",
       "lkm.st.noVa": "could not read the breakpoint address (is the phone booted?)",
       "lkm.st.failed": "load failed — see the debug log",
@@ -1992,6 +2040,9 @@
       "lkm.own.remove": "移除我的对象",
       "lkm.own.guide": "指南",
       "lkm.src.builtin": "内置（{kmi}）",
+      "lkm.src.builtinPick": "内置（{kmi}，由你选择）",
+      "lkm.src.made": "由 {from} 制作（{kmi}）",
+      "lkm.src.madeOld": "由 {from} 为 {for} 制作：此手机现在运行 {now}，请重新制作",
       "lkm.src.custom": "你自己的，为 {rel} 构建",
       "lkm.src.customOld": "你自己的，为 {rel} 构建——此手机运行 {now}：请重新构建",
       "lkm.src.none": "此内核（{rel}）没有对象",
@@ -2014,6 +2065,32 @@
       "lkm.inst.wrong-kernel": "{file} 是为 {for} 构建的，此手机运行 {now}：请用此手机的导出信息构建",
       "lkm.inst.copy-failed": "无法复制 {file}",
       "lkm.removed": "已移除你的对象",
+      "lkm.obj.title": "内核对象",
+      "lkm.kmi.title": "KMI",
+      "lkm.kmi.desc": "自动：从内核名称读取。自定义 GKI 内核常常不含它：请自行选择。",
+      "lkm.kmi.auto": "自动（{kmi}）",
+      "lkm.kmi.autoNone": "自动（名称中没有）",
+      "lkm.kmi.set": "KMI {kmi}：下次加载时使用（点“立即加载”）",
+      "lkm.kmi.setAuto": "KMI：重新从内核名称识别",
+      "lkm.kmi.failed": "无法设置 KMI",
+      "lkm.make.title": "从启动镜像制作",
+      "lkm.make.desc": "读取你所选分区中的内核（init_boot 中没有内核：改为读取同一槽位的 boot），把对应 KMI 的对象适配到该内核并加载。",
+      "lkm.make.btn": "制作并加载",
+      "lkm.make.active": "{part}（当前槽位）",
+      "lkm.make.noPart": "未找到启动分区",
+      "lkm.make.r.ok": "已由 {from} 制作（{kmi}）——内核补丁：{state}",
+      "lkm.make.r.pick-kmi": "此内核的名称（{rel}）中没有 KMI：请在 KMI 中选择后再制作",
+      "lkm.make.r.other-kernel": "{from} 中是 {rel}，但手机运行的是 {now}：请选择当前槽位",
+      "lkm.make.r.no-kernel": "该镜像中没有内核（init_boot）：请选择 boot 或启动镜像",
+      "lkm.make.r.not-boot": "这不是启动镜像或内核",
+      "lkm.make.r.read-failed": "无法读取 {from}",
+      "lkm.make.r.unpack-failed": "无法解压 {from} 中的内核",
+      "lkm.make.r.no-version": "在 {from} 中找不到内核版本",
+      "lkm.make.r.no-ko": "模块没有 {kmi} 的对象：请自行构建（指南）",
+      "lkm.make.r.write-failed": "无法写入对象",
+      "lkm.make.r.no-part": "此手机没有 {from} 分区",
+      "lkm.make.r.no-file": "{from} 已不存在",
+      "lkm.make.r.bad-source": "请选择启动分区",
       "lkm.st.customMismatch": "你的对象是为其他内核构建的：请用新的导出信息重新构建",
       "lkm.status": "内核补丁",
       "lkm.load": "立即加载",
@@ -2035,7 +2112,7 @@
       "lkm.st.loadedInsmod": "已通过 insmod 加载",
       "lkm.st.off": "未加载",
       "lkm.st.noDuck": "需要修补的应用均未安装",
-      "lkm.st.noKmi": "无法识别此内核的 KMI",
+      "lkm.st.noKmi": "无法识别此内核的 KMI：请在“内核对象”中选择",
       "lkm.st.noKo": "没有适配此设备的内核对象——请在 CI 构建",
       "lkm.st.noVa": "无法读取断点地址（手机是否已开机完成？）",
       "lkm.st.failed": "加载失败——请查看调试日志",
@@ -4409,11 +4486,14 @@
       syncLkmNeeded();
       // which object a load uses: built in for this KMI, your own (and the kernel it was built for), or none
       var src = st.SRC || "none", srcEl = dyn(document.getElementById("lkmSrc"));
-      srcEl.textContent = src === "builtin" ? t("lkm.src.builtin", { kmi: st.KMI || "?" })
+      srcEl.textContent = src === "builtin" ? t(st.KMI_PICK ? "lkm.src.builtinPick" : "lkm.src.builtin", { kmi: st.KMI || "?" })
+        : src === "made" ? (!st.MADE_FOR || st.MADE_FOR === st.RELEASE ? t("lkm.src.made", { from: st.MADE_FROM || "?", kmi: st.KMI || "?" })
+          : t("lkm.src.madeOld", { from: st.MADE_FROM || "?", "for": st.MADE_FOR, now: st.RELEASE || "?" }))
         : src === "custom" ? (st.CUSTOM_FOR === st.RELEASE ? t("lkm.src.custom", { rel: st.CUSTOM_FOR || "?" })
           : t("lkm.src.customOld", { rel: st.CUSTOM_FOR || "?", now: st.RELEASE || "?" }))
         : t("lkm.src.none", { rel: st.RELEASE || "?" });
-      document.getElementById("lkmRemoveBtn").style.display = src === "custom" ? "" : "none";
+      document.getElementById("lkmRemoveBtn").style.display = src === "custom" || src === "made" ? "" : "none";
+      renderKmiChoice(st);
       // apps that get the patch: the picked ones installed, plus the built-in one when it is installed
       var na = (parseInt(st.APPS || "0", 10) || 0) + (st.UID && st.UID !== "none" ? 1 : 0);
       dyn(document.getElementById("lkmApps")).textContent = t("lkm.appsVal", { n: na });
@@ -4482,6 +4562,53 @@
   document.getElementById("lkmRemoveBtn").addEventListener("click", function () {
     ksuExec("sh " + RKPVB_SH + " remove").then(function () { showToast(t("lkm.removed")); loadLkmStatus(); });
   });
+  // KMI: auto (from uname -r) or one of the module's objects, chosen by hand; and the boot partitions to make from,
+  // the active slot first (the status lists both)
+  function renderKmiChoice(st) {
+    var sel = document.getElementById("lkmKmiSel"), kmis = (st.KMIS || "").split(" ").filter(Boolean);
+    var html = '<option value="auto">' + escapeHtml(st.KMI_AUTO ? t("lkm.kmi.auto", { kmi: st.KMI_AUTO }) : t("lkm.kmi.autoNone")) + "</option>";
+    kmis.forEach(function (k) { html += '<option value="' + escapeHtml(k) + '">' + escapeHtml(k) + "</option>"; });
+    sel.innerHTML = html;
+    sel.value = st.KMI_PICK && kmis.indexOf(st.KMI_PICK) >= 0 ? st.KMI_PICK : "auto";
+    sel.disabled = !kmis.length;
+    var ps = document.getElementById("lkmPartSel"), parts = (st.PARTS || "").split(" ").filter(Boolean), keep = ps.value;
+    var ph = "";
+    parts.forEach(function (p, i) {
+      var lab = i === 0 && st.SLOT ? t("lkm.make.active", { part: p }) : p;
+      ph += '<option value="' + escapeHtml(p) + '">' + escapeHtml(lab) + "</option>";
+    });
+    if (!ph) ph = '<option value="">' + escapeHtml(t("lkm.make.noPart")) + "</option>";
+    ps.innerHTML = ph;
+    if (keep && parts.indexOf(keep) >= 0) ps.value = keep;
+    document.getElementById("lkmMakeBtn").disabled = !parts.length || !kmis.length;
+  }
+  document.getElementById("lkmKmiSel").addEventListener("change", function () {
+    var v = this.value;
+    ksuExec("sh " + RKPVB_SH + " setkmi " + (/^android[0-9]+-[0-9]+\.[0-9]+$/.test(v) ? v : "auto")).then(function (res) {
+      if (!/RKPVB_SETKMI=ok/.test(String(res.stdout || ""))) showToast(t("lkm.kmi.failed"), 0, "RKP-09");
+      else showToast(v === "auto" ? t("lkm.kmi.setAuto") : t("lkm.kmi.set", { kmi: v }));
+      loadLkmStatus();
+    });
+  });
+  document.getElementById("lkmMakeBtn").addEventListener("click", function () {
+    var b = this, from = document.getElementById("lkmPartSel").value;
+    if (!/^(init_)?boot(_[ab])?$/.test(from)) { showToast(t("lkm.make.r.bad-source")); return; }
+    makeFrom(from, b);
+  });
+  // make the object from a boot partition (or, through the file picker, an image file) and load it
+  function makeFrom(from, b) {
+    if (b) b.disabled = true;
+    withBusyEl(document.getElementById("lkmOwnBox"), function () { return ksuExecBg("sh " + RKPVB_SH + " make " + shq(from)); }).then(function (res) {
+      var o = kvOut(res.stdout), r = o.MAKE || "read-failed";
+      if (b) b.disabled = false;
+      var name = o.MAKE_FROM || from.split("/").pop();
+      var msg = t("lkm.make.r." + r, { from: name, kmi: o.MAKE_KMI || "?", rel: o.MAKE_RELEASE || "?", now: lkmSt.RELEASE || "?",
+        state: lkmStateLabel(o.STATE || "") });
+      showToast(msg, r === "ok" && /^loaded/.test(o.STATE || "") ? 0 : 7000, r === "ok" && /^loaded/.test(o.STATE || "") ? "" : "RKP-09");
+      if (r === "pick-kmi") { var k = document.getElementById("lkmKmiSel"); if (k.focus) k.focus(); }
+      loadLkmStatus();
+    });
+  }
   document.getElementById("lkmGuideBtn").addEventListener("click", function () {
     openExternalUrl(REPO_URL + "/blob/main/docs/" + (lang === "zh" ? "zh-CN/" : "") + "custom-lkm.md");
   });

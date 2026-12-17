@@ -6,6 +6,15 @@ The boot-state kernel patch ([RKP-08](troubleshooting.md#rkp-08)) ships one obje
 
 You need: the phone (rooted, this module installed), a GitHub account, and the source of the kernel the phone runs now.
 
+## Custom GKI kernels: try these first
+
+A custom kernel built from a GKI branch can usually take the built-in object of its KMI; what stops it is that its name (`uname -r`) does not say the KMI, as in `5.10.236-Kokuban`, so the card shows *could not detect this kernel's KMI*. In the card, under **Kernel object**:
+
+- **KMI**: pick yours (`android13-5.10`, ...) instead of **Auto**, then **Load now**. The choice stays until you set it back to Auto.
+- **Make from the boot image**: pick the partition, the active slot first (`boot_a`, `init_boot_a`, ...), and **Make & load**. It reads the kernel there (init_boot holds none, so its slot's `boot` is read), takes the KMI from the kernel's name or from your choice above, gives the built-in object that kernel's exact vermagic and loads it, as KernelSU's LKM install does with its KMI and partition choice. Only the kernel that runs now can be used: the other slot's after an OTA is refused. The object is written again from the built-in one at every load, so module updates keep it current; after a kernel update the plain object is used until you make it again. **Remove mine** goes back to the built-in object.
+
+If the object still does not load (a layout check fails, or the kernel is not GKI at all), build your own below.
+
 ## 1. Dump the kernel info
 
 WebUI: **Settings**, kernel patch card, **Other kernels: build your own object**, **Dump kernel info**. It writes `rkpvb-kernel-info.txt` to Download:

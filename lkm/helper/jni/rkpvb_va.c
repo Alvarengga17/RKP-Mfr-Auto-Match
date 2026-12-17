@@ -11,6 +11,10 @@
 //   rkpvb_va --ko <file>     -> describe a kernel object: KO_ARCH, KO_NAME and
 //                               KO_VERMAGIC lines, for the loader's install check
 //                               of an object built in a fork (docs/custom-lkm.md)
+//   rkpvb_va --kimg / --kver / --ko-vermagic
+//                            -> the kernel in a boot image, its release and
+//                               module vermagic, and an object copy with that
+//                               vermagic (rkpvb_kimg.c; rkpvb_lkm.sh make)
 //
 // Output: a single hex line on stdout (e.g. 0x7b3a4c1200). Diagnostics go to
 // stderr. Exit non-zero if the library or symbol is not found.
@@ -19,6 +23,9 @@
 // PT_DYNAMIC (works on section-stripped APEX libs) and its length is taken as
 // the gap to DT_STRTAB, the layout every standard linker emits.
 
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -257,6 +264,8 @@ out:
 	return rc;
 }
 
+int kimg_main(int argc, char **argv);   // rkpvb_kimg.c
+
 int main(int argc, char **argv)
 {
 	int pid = -1;
@@ -267,6 +276,7 @@ int main(int argc, char **argv)
 	int i;
 
 	const char *elf_only = NULL;
+	if ((i = kimg_main(argc, argv)) >= 0) return i;
 	for (i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--sym") && i + 1 < argc) sym = argv[++i];
 		else if (!strcmp(argv[i], "--elf") && i + 1 < argc) elf_only = argv[++i];
