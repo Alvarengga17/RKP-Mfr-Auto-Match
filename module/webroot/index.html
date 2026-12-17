@@ -1800,16 +1800,17 @@
       "attest.note": "Oh My Keymint validates attestation IDs against config.toml, so this stays {attest} while the keybox manufacturer is {mfr}. This keeps key generation and Play Integrity working. For full consistency, set manufacturer under [device] in OMK config.toml to {mfr} and restart OMK.",
       "kv.zygisk": "Zygisk backend",
       "kv.mode": "Mode",
-      "mode.kernel": "Kernel (LKM)",
-      "mode.both": "Kernel + Zygisk",
       "mode.zygisk": "Zygisk",
-      "mode.notNeeded": "Not needed",
-      "mode.test": "Kernel test",
-      "mode.off": "Off",
+      "mode.lkm": "LKM",
+      "mode.zygiskNotRequired": "LKM used, Zygisk not required",
+      "mode.zygiskFallback": "fallback for {z} apps",
+      "mode.note.lkmAll": "The kernel object does everything this phone needs. Your keybox and this phone are both {mfr}, so no app needs another manufacturer.",
+      "mode.note.kernelZ": "The kernel object gives {k} apps the keybox's manufacturer as they start. {z} still need Zygisk (the camera fix, Android 17 detectors, or a value of another length).",
+      "banner.activeLkm.title": "Active via LKM ({mfr})",
+      "banner.activeLkm.desc": "The kernel object does the work; Zygisk is not required.",
+      "banner.activeLkm.descZ": "The kernel object does the work; Zygisk covers the {z} apps it cannot.",
       "mode.note.notNeeded": "Your keybox and this phone are both {mfr}, so no app needs another manufacturer.",
-      "mode.note.kernel": "The kernel object gives {k} apps the keybox's manufacturer as they start. Zygisk stays loaded as the fallback.",
-      "mode.note.kernelOnly": "The kernel object gives {k} apps the keybox's manufacturer as they start. There is no Zygisk to fall back on.",
-      "mode.note.both": "{k} apps get it from the kernel object, {z} from Zygisk (the camera fix, Android 17 detectors, or a value of another length).",
+      "mode.note.kernel": "The kernel object gives {k} apps the keybox's manufacturer as they start.",
       "mode.note.kernelNoZygisk": "{k} apps get it from the kernel object. {z} need Zygisk, which is not running, so they keep the phone's own manufacturer.",
       "mode.note.test": "An mfr-test is running on one app. Run sync, or reboot, to go back.",
       "mode.note.off": "Neither Zygisk nor the kernel object is running, so apps read the phone's own manufacturer.",
@@ -2291,16 +2292,17 @@
       "attest.note": "Oh My Keymint 会用 config.toml 校验认证 ID，因此这里保持 {attest}，而密钥库厂商为 {mfr}。这样可保证密钥生成和 Play Integrity 正常。如需完全一致，可将 OMK config.toml 中 [device] 的 manufacturer 改为 {mfr} 并重启 OMK。",
       "kv.zygisk": "Zygisk 后端",
       "kv.mode": "模式",
-      "mode.kernel": "内核 (LKM)",
-      "mode.both": "内核 + Zygisk",
       "mode.zygisk": "Zygisk",
-      "mode.notNeeded": "无需",
-      "mode.test": "内核测试",
-      "mode.off": "未运行",
+      "mode.lkm": "LKM",
+      "mode.zygiskNotRequired": "使用 LKM，无需 Zygisk",
+      "mode.zygiskFallback": "{z} 个应用的后备",
+      "mode.note.lkmAll": "内核对象完成了这台手机所需的一切。你的 keybox 和这台手机都是 {mfr}，没有应用需要换制造商。",
+      "mode.note.kernelZ": "内核对象在 {k} 个应用启动时给它们 keybox 的制造商。另有 {z} 个仍需要 Zygisk（相机修复、Android 17 检测器，或长度不同的值）。",
+      "banner.activeLkm.title": "已生效：LKM（{mfr}）",
+      "banner.activeLkm.desc": "由内核对象完成工作，无需 Zygisk。",
+      "banner.activeLkm.descZ": "由内核对象完成工作；它无法覆盖的 {z} 个应用由 Zygisk 处理。",
       "mode.note.notNeeded": "你的 keybox 和这台手机都是 {mfr}，没有应用需要换制造商。",
-      "mode.note.kernel": "内核对象在 {k} 个应用启动时给它们 keybox 的制造商。Zygisk 仍保持加载，作为后备。",
-      "mode.note.kernelOnly": "内核对象在 {k} 个应用启动时给它们 keybox 的制造商。没有 Zygisk 可作后备。",
-      "mode.note.both": "{k} 个应用由内核对象处理，{z} 个由 Zygisk 处理（相机修复、Android 17 检测器，或长度不同的值）。",
+      "mode.note.kernel": "内核对象在 {k} 个应用启动时给它们 keybox 的制造商。",
       "mode.note.kernelNoZygisk": "{k} 个应用由内核对象处理。另外 {z} 个需要 Zygisk，但它未运行，这些应用保持手机自己的制造商。",
       "mode.note.test": "一个应用正在进行 mfr-test。运行 sync 或重启即可恢复。",
       "mode.note.off": "Zygisk 和内核对象都未运行，应用读取的是手机自己的制造商。",
@@ -2989,6 +2991,7 @@
   function loadStatus() {
     return ksuExec(runScriptCmd("--status")).then(function (res) {
       if (res.errno !== 0 && !res.stdout) {
+        bannerD = null;      // a later kernel status must not draw old data over this
         setBanner("warn", t("banner.couldNotRead.title"), res.stderr || t("banner.couldNotRead.desc"), "RKP-01");
         renderPropsHealth({});
         return;
@@ -3036,9 +3039,7 @@
         attestNote.style.display = "none";
         attestNote.textContent = "";
       }
-      document.getElementById("zygiskVal").innerHTML = zygiskBackend
-        ? '<span class="pill ok">' + escapeHtml(zygiskBackend) + "</span>"
-        : '<span class="pill warn">' + escapeHtml(t("common.missing")) + "</span>";
+      // the Zygisk backend row and the banner depend on the mode too: renderMode draws them (see modeInfo)
       document.getElementById("propMfr").textContent = curMfr;
       document.getElementById("propVendorMfr").textContent = curVendor;
       document.getElementById("propAttestMfr").textContent = curAttest;
@@ -3058,27 +3059,8 @@
       renderConflicts(data.CONFLICTS || "", data.PROP_MISMATCH || "", rkpMfr);
       renderPropsHealth(data);
 
-      var kbTypeEl = document.getElementById("kbType");
-      if (!zygiskBackend) {
-        kbTypeEl.innerHTML = isRkp ? '<span class="pill ok">RKP</span>' : '<span class="pill info">-</span>';
-        setBanner("warn", t("banner.zygiskMissing.title"), t("banner.zygiskMissing.desc"), "RKP-02");
-      } else if (!kbPath) {
-        kbTypeEl.innerHTML = '<span class="pill warn">' + escapeHtml(t("common.missing")) + "</span>";
-        if (hasWarn(data.WARNINGS, "module_disabled")) {
-          setBanner("warn", t("banner.disabled.title"), t("banner.disabled.desc"), "RKP-03");
-        } else {
-          setBanner("warn", t("banner.noKeybox.title"), t("banner.noKeybox.desc"), "RKP-04");
-        }
-      } else if (!isRkp) {
-        kbTypeEl.innerHTML = '<span class="pill info">' + escapeHtml(t("common.nonRkp")) + "</span>";
-        setBanner("info", t("banner.nonRkp.title"), t("banner.nonRkp.desc"), "RKP-05");
-      } else if (!rkpMfr) {
-        kbTypeEl.innerHTML = '<span class="pill info">' + escapeHtml(t("common.noMap3")) + "</span>";
-        setBanner("info", t("banner.noMap3.title"), t("banner.noMap3.desc"), "RKP-06");
-      } else {
-        kbTypeEl.innerHTML = '<span class="pill ok">RKP</span>';
-        setBanner("ok", t("banner.active.title", { zygisk: zygiskBackend, mfr: rkpMfr }), t("banner.active.desc"));
-      }
+      bannerD = { zygisk: zygiskBackend, kbPath: kbPath, isRkp: isRkp, rkpMfr: rkpMfr, warnings: data.WARNINGS };
+      renderMode();
     });
   }
 
@@ -4646,38 +4628,84 @@
 
   // --- boot-state LKM control (Settings card; Home shows only the result on the Keybox card; the apps it covers
   //     besides Duck are picked in the Apps tab, Boot state) ---
-  // ---- Mode (Home): which part gives apps the keybox's manufacturer. While the kernel patch is loaded, the kernel object
-  // takes every app it can (rkpvb_lkm.sh mfr, kept in step with installs and zygote restarts by its keeper); Zygisk does
-  // the rest and stays loaded as the fallback. modeSt comes from post-fs-data.sh --status, lkmSt from rkpvb_lkm.sh status.
+  // ---- Mode (Home): LKM or Zygisk. LKM when the kernel object is loaded and does what this phone needs: the boot state,
+  // and Build's manufacturer through the kernel path (rkpvb_lkm.sh mfr, kept in step by its keeper) unless no app needs
+  // another one. Zygisk otherwise. In LKM mode the Zygisk backend row says whether Zygisk is still needed (for the apps
+  // the kernel cannot cover: the camera fix, Android 17 detectors, a value of another length), and the banner says LKM.
+  // modeSt and bannerD come from post-fs-data.sh --status, lkmSt from rkpvb_lkm.sh status.
   var modeSt = { known: false, rkp: "", real: "", zygisk: "" };
+  var bannerD = null;
+  function modeInfo() {
+    var lk = lkmSt || {}, ms = lk.MFR_STATE || "", why = lk.MFR_REASON || "";
+    var notNeeded = !!modeSt.rkp && (modeSt.rkp === modeSt.real || why === "not-needed");
+    var lkm = lk.STATE === "loaded" && (notNeeded || ms === "on");
+    var z = parseInt(lk.MFR_ZAPPS || "0", 10) || 0;
+    return { lkm: lkm, notNeeded: notNeeded, test: ms === "on" && why === "test", why: why, src: lk.SRC || "", known: !!lk.STATE,
+      k: parseInt(lk.MFR_KAPPS || "0", 10) || 0, z: z, zygNeeded: !lkm || (!notNeeded && why !== "test" && z > 0) };
+  }
   function renderMode() {
     if (!modeSt.known) return;
-    var val = document.getElementById("modeVal"), note = document.getElementById("modeNote");
-    var lk = lkmSt || {}, ms = lk.MFR_STATE || "", why = lk.MFR_REASON || "";
-    var kn = parseInt(lk.MFR_KAPPS || "0", 10) || 0, zn = parseInt(lk.MFR_ZAPPS || "0", 10) || 0;
-    var cls = "info", key = "", msg = "", btn = false;
-    if (!modeSt.rkp) { key = "mode.zygisk"; }
-    else if (modeSt.rkp === modeSt.real || why === "not-needed") { key = "mode.notNeeded"; msg = t("mode.note.notNeeded", { mfr: modeSt.rkp }); }
-    else if (ms === "on" && why === "test") { key = "mode.test"; msg = t("mode.note.test"); }
-    else if (ms === "on") {
+    var mi = modeInfo(), cls = "info", msg = "", btn = false;
+    if (mi.lkm) {
       cls = "ok";
-      if (zn > 0 && modeSt.zygisk) { key = "mode.both"; msg = t("mode.note.both", { k: kn, z: zn }); }
-      else if (zn > 0) { cls = "warn"; key = "mode.kernel"; msg = t("mode.note.kernelNoZygisk", { k: kn, z: zn }); }
-      else { key = "mode.kernel"; msg = t(modeSt.zygisk ? "mode.note.kernel" : "mode.note.kernelOnly", { k: kn }); }
-    } else if (modeSt.zygisk) {
-      key = "mode.zygisk";
-      if (!lk.STATE) msg = "";                                   // the kernel status is not read yet
-      else if (why === "not-loaded") { if (lk.SRC && lk.SRC !== "none") { msg = t("mode.why.notLoaded"); btn = true; } else msg = t("mode.why.noObject"); }
-      else if (why === "switched-off") { msg = t("mode.why.switchedOff"); btn = true; }
-      else if (why === "not-found") msg = t("mode.why.notFound");
-      else if (why === "zygote-restarted" || why === "not-synced") msg = t("mode.why.syncing");
-      else if (why === "old-object") { msg = t("mode.why.oldObject"); btn = true; }
-      else msg = t("mode.why.other", { why: why || "?" });
-    } else { cls = "warn"; key = "mode.off"; msg = t("mode.note.off"); }
-    val.innerHTML = '<span class="pill ' + cls + '">' + escapeHtml(t(key)) + "</span>";
+      if (mi.notNeeded) msg = t("mode.note.lkmAll", { mfr: modeSt.rkp });
+      else if (mi.test) msg = t("mode.note.test");
+      else if (mi.z > 0 && !modeSt.zygisk) { cls = "warn"; msg = t("mode.note.kernelNoZygisk", { k: mi.k, z: mi.z }); }
+      else if (mi.z > 0) msg = t("mode.note.kernelZ", { k: mi.k, z: mi.z });
+      else msg = t("mode.note.kernel", { k: mi.k });
+    } else if (mi.notNeeded) {
+      msg = t("mode.note.notNeeded", { mfr: modeSt.rkp });
+    } else if (!modeSt.zygisk && modeSt.rkp) {
+      cls = "warn"; msg = t("mode.note.off");
+    } else if (modeSt.rkp && mi.known) {
+      if (mi.why === "not-loaded") { if (mi.src && mi.src !== "none") { msg = t("mode.why.notLoaded"); btn = true; } else msg = t("mode.why.noObject"); }
+      else if (mi.why === "switched-off") { msg = t("mode.why.switchedOff"); btn = true; }
+      else if (mi.why === "not-found") msg = t("mode.why.notFound");
+      else if (mi.why === "zygote-restarted" || mi.why === "not-synced") msg = t("mode.why.syncing");
+      else if (mi.why === "old-object") { msg = t("mode.why.oldObject"); btn = true; }
+      else msg = t("mode.why.other", { why: mi.why || "?" });
+    }
+    document.getElementById("modeVal").innerHTML = '<span class="pill ' + cls + '">' + escapeHtml(t(mi.lkm ? "mode.lkm" : "mode.zygisk")) + "</span>";
     document.getElementById("modeNoteText").textContent = msg;
-    note.style.display = msg ? "" : "none";
+    document.getElementById("modeNote").style.display = msg ? "" : "none";
     document.getElementById("modeBtnRow").style.display = btn ? "" : "none";
+    // Zygisk backend: not required in LKM mode when the kernel covers everything; a fallback when it covers most
+    var zv = document.getElementById("zygiskVal");
+    if (mi.lkm && !mi.zygNeeded) zv.innerHTML = '<span class="pill ok">' + escapeHtml(t("mode.zygiskNotRequired")) + "</span>";
+    else if (modeSt.zygisk) zv.innerHTML = '<span class="pill ok">' + escapeHtml(modeSt.zygisk) + "</span>" +
+      (mi.lkm && mi.z > 0 ? ' <span class="pill info">' + escapeHtml(t("mode.zygiskFallback", { z: mi.z })) + "</span>" : "");
+    else zv.innerHTML = '<span class="pill warn">' + escapeHtml(t("common.missing")) + "</span>";
+    renderBanner(mi);
+  }
+  // The banner at the top of Home, most important first. A missing Zygisk is only a problem while Zygisk is needed.
+  function renderBanner(mi) {
+    var d = bannerD;
+    if (!d) return;
+    var kbTypeEl = document.getElementById("kbType");
+    if (!d.zygisk && mi.zygNeeded) {
+      kbTypeEl.innerHTML = d.isRkp ? '<span class="pill ok">RKP</span>' : '<span class="pill info">-</span>';
+      setBanner("warn", t("banner.zygiskMissing.title"), t("banner.zygiskMissing.desc"), "RKP-02");
+    } else if (!d.kbPath) {
+      kbTypeEl.innerHTML = '<span class="pill warn">' + escapeHtml(t("common.missing")) + "</span>";
+      if (hasWarn(d.warnings, "module_disabled")) {
+        setBanner("warn", t("banner.disabled.title"), t("banner.disabled.desc"), "RKP-03");
+      } else {
+        setBanner("warn", t("banner.noKeybox.title"), t("banner.noKeybox.desc"), "RKP-04");
+      }
+    } else if (!d.isRkp) {
+      kbTypeEl.innerHTML = '<span class="pill info">' + escapeHtml(t("common.nonRkp")) + "</span>";
+      setBanner("info", t("banner.nonRkp.title"), t("banner.nonRkp.desc"), "RKP-05");
+    } else if (!d.rkpMfr) {
+      kbTypeEl.innerHTML = '<span class="pill info">' + escapeHtml(t("common.noMap3")) + "</span>";
+      setBanner("info", t("banner.noMap3.title"), t("banner.noMap3.desc"), "RKP-06");
+    } else if (mi.lkm) {
+      kbTypeEl.innerHTML = '<span class="pill ok">RKP</span>';
+      setBanner("ok", t("banner.activeLkm.title", { mfr: d.rkpMfr }), mi.z > 0 && !mi.notNeeded && !mi.test
+        ? t("banner.activeLkm.descZ", { z: mi.z }) : t("banner.activeLkm.desc"));
+    } else {
+      kbTypeEl.innerHTML = '<span class="pill ok">RKP</span>';
+      setBanner("ok", t("banner.active.title", { zygisk: d.zygisk, mfr: d.rkpMfr }), t("banner.active.desc"));
+    }
   }
 
   function lkmStateLabel(state) {
