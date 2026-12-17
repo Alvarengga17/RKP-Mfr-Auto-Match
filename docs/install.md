@@ -6,7 +6,9 @@ Flash the zip from Releases in KSU / APatch / Magisk. If an old hardcoded module
 
 - If you are updating from a previous version and the Zygisk native libraries did not change (WebUI / script-only updates), `customize.sh` hot-installs directly into `/data/adb/modules/rkp_mfr_auto` and clears KernelSU's pending `update` marker so the WebUI stays accessible right away without a reboot.
 - On a first install, whenever the Zygisk `.so` changes, or when an update has to reset an old Zygisk setting, it installs the normal way and the module card asks for a reboot.
-- You can also tap **Hot Apply** in the WebUI after swapping keyboxes or switching keystore modules.
+- **Without Zygisk** (LKM mode): the installer tries the module's kernel object with a hot load. If it goes in, the module installs in LKM mode with **Load at every boot** on; if not, the install stops with *This module needs Zygisk, or a kernel its kernel object loads on*. See [Kernel object and LKM mode](how-it-works.md#kernel-object-and-lkm-mode).
+- **A loaded kernel object stays loaded through hot updates**: when the update's object is the same it is kept, when it changed the new one goes in, and when the new one will not load the old one stays. Settings shows how it went as **Last update** ([RKP-08](troubleshooting.md#rkp-08)).
+- You can also tap **Hot Apply** in the WebUI after swapping keyboxes or switching keystore modules. It also hands the new state to a loaded kernel object.
 - Removing the module runs `uninstall.sh`, which deletes `/data/adb/rkp_mfr_auto.*` and the private export directory. Props return to their stock values on the next reboot.
 
 ## Updates and canary

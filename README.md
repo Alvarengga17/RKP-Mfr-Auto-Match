@@ -14,7 +14,7 @@
 
 Simple KSU / APatch / Magisk module to auto-match manufacturer props with your active RKP keybox.
 
-Instead of hardcoding `nubia` (or whatever OEM the public RKP kb is from), this reads `map[3]` straight from the keybox that your keystore module actually uses at boot, and applies it via `resetprop`, with Zygisk handling Pixel Camera / whitelisted app restore. It keeps working when you switch to a different public RKP keybox later.
+Instead of hardcoding `nubia` (or whatever OEM the public RKP kb is from), this reads `map[3]` straight from the keybox that your keystore module actually uses at boot, and applies it via `resetprop`. The per-app part (Pixel Camera, your app list, detector apps) runs in Zygisk, or in the module's own kernel object where it loads on your kernel (LKM mode, no Zygisk needed). It keeps working when you switch to a different public RKP keybox later.
 
 <table align="center">
   <tr>
@@ -25,9 +25,19 @@ Instead of hardcoding `nubia` (or whatever OEM the public RKP kb is from), this 
 
 ## Quick start
 
-1. Have a Zygisk provider (ReZygisk, Zygisk Next, BreZygisk, NeoZygisk, Magisk Zygisk, ...) and a keystore module (the original [Oh My Keymint](https://github.com/qwq233/OhMyKeymint) is preferred; TrickyStore, TrickyStore OSS, TEESimulator and TEESimulator-RS are detected too).
+1. Have a Zygisk provider (ReZygisk, Zygisk Next, BreZygisk, NeoZygisk, Magisk Zygisk, ...), or a kernel the module's kernel object loads on (LKM mode, see below), and a keystore module (the original [Oh My Keymint](https://github.com/qwq233/OhMyKeymint) is preferred; TrickyStore, TrickyStore OSS, TEESimulator and TEESimulator-RS are detected too).
 2. Flash the zip from Releases in KSU / APatch / Magisk. Updates install hot; reboot only when the module card asks for it.
 3. Open the module WebUI to see what was detected. If your keybox is not RKP, or your phone already matches, the module touches nothing.
+
+## Kernel object (LKM)
+
+The module ships a small kernel object for GKI kernels (`android12-5.10` to `android17-6.18`). It changes nothing in memory that a hook scan could find: it works with CPU hardware breakpoints, only in the apps it serves. Settings, card **Green boot state for picked apps (kernel)**:
+
+- **Green boot state for picked apps.** When your keybox's RKP certificate records a boot state other than green, Duck Detector and the apps you turn on (a **Boot state** switch under each app in the Apps tab) read `green`. The signed certificate itself never changes. [RKP-08](docs/troubleshooting.md#rkp-08)
+- **Manufacturer via kernel** (on by default). While the object is loaded, it sets each app's `Build.MANUFACTURER` as the app starts. Zygisk then only covers what the kernel can't: the Pixel Camera fix, the Android 17 override for detectors and longer values. Home shows **Mode: LKM** or **Mode: Zygisk**, and why.
+- **LKM mode, no Zygisk.** Without a Zygisk provider, the installer tries the kernel object; if it loads, the module installs in LKM mode and Home says *LKM used, Zygisk not required*. [RKP-02](docs/troubleshooting.md#rkp-02)
+- **One Hot load / Hot unload button**, no reboot. Module updates keep a loaded object loaded (the new one goes in only if it changed, and the old one stays if the new one fails), and **Hot Apply** also hands the new keybox state to the loaded object. **Load at every boot** is opt-in, with a boot guard so a faulty object can't bootloop the phone.
+- **Other kernels.** A custom GKI kernel can pick its KMI by hand or **Make from the boot image** (greyed out while an object already works; tick **Make & load anyway** to use it, and the old object stays if the new one won't load). Non-GKI kernels can [build their own object](docs/custom-lkm.md) in a fork.
 
 Found a problem? In the WebUI open **Settings > Report Issue**. If a keystore engine does not work for you, please report that too.
 
@@ -36,8 +46,8 @@ Found a problem? In the WebUI open **Settings > Report Issue**. If a keystore en
 | Page | What is in it |
 | --- | --- |
 | [Keystore modules](docs/keystore.md) | Supported modules, keybox locations, how the active keybox is chosen |
-| [How it works](docs/how-it-works.md) | Props, Zygisk per-app restore, whitelist / blacklist mode, detector apps, Oh My Keymint attestation IDs |
-| [Install](docs/install.md) | Install, hot-install, update, uninstall, dry-run |
+| [How it works](docs/how-it-works.md) | Props, Zygisk per-app restore, whitelist / blacklist mode, detector apps, Oh My Keymint attestation IDs, the kernel object and LKM mode |
+| [Install](docs/install.md) | Install, hot-install, LKM mode without Zygisk, update, uninstall, dry-run |
 | [WebUI](docs/webui.md) | Home, Apps and Settings tabs |
 | [Notes](docs/notes.md) | Pixel Camera, strict banking / UPI apps |
 | [Troubleshooting](docs/troubleshooting.md) | Every error code in the WebUI, what it means and what to do |
@@ -77,6 +87,8 @@ Easiest first. Details in [docs/roadmap.md](docs/roadmap.md).
 - [x] English + Simplified Chinese WebUI that follows the system language
 - [x] Report issue button with prefilled fields
 - [x] Props health check in WebUI
+- [x] Green boot state for picked apps through a kernel object (hardware breakpoints, hot load)
+- [x] LKM mode: manufacturer via kernel, installs without Zygisk when the object loads
 - [ ] Attestation-only test mode
 - [ ] Read-only keybox / OMK audit helper
 - [ ] Zygisk Next (ZN) API mode

@@ -6,7 +6,9 @@
 
 - 如果从旧版本升级且 Zygisk native 库未改变（仅 WebUI / 脚本更新），`customize.sh` 会直接热安装到 `/data/adb/modules/rkp_mfr_auto`，并清除 KernelSU 的待处理 `update` 标记，使 WebUI 无需重启即可立即访问。
 - 首次安装、Zygisk `.so` 发生变化，或此次更新需要重置旧的 Zygisk 设置时，会走普通安装流程，模块卡片会提示重启。
-- 更换密钥库或切换密钥库模块后，也可以在 WebUI 中点击 **立即应用**。
+- **没有 Zygisk 时**（LKM 模式）：安装程序会通过一次热加载尝试本模块的内核对象。加载成功则以 LKM 模式安装并开启 **每次开机加载**；否则安装停止，并提示 *This module needs Zygisk, or a kernel its kernel object loads on*。见[内核对象与 LKM 模式](how-it-works.md#内核对象与-lkm-模式)。
+- **热更新时已加载的内核对象保持加载**：更新中的对象相同时保留，有变化时换上新的，新的无法加载时保留旧的。设置中以 **上次更新** 显示结果（[RKP-08](troubleshooting.md#rkp-08)）。
+- 更换密钥库或切换密钥库模块后，也可以在 WebUI 中点击 **立即应用**。它也会把新的状态交给已加载的内核对象。
 - 卸载模块时会执行 `uninstall.sh`，删除 `/data/adb/rkp_mfr_auto.*` 和私有导出目录。属性会在下次重启后恢复原始值。
 
 ## 更新与 Canary

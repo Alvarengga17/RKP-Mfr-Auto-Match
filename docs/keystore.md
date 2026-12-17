@@ -22,6 +22,6 @@ How the active keybox is chosen:
 - **Conflicts are reported.** If more than one keystore module is enabled, or the keyboxes in use declare different manufacturers, the WebUI shows a compatibility warning instead of silently picking one.
 - **Disabled modules are not used.** If the only keystore module is disabled, the module waits instead of spoofing from stale data.
 
-The **original Oh My Keymint by qwq233 is the preferred setup** and the one the recommended WebUI addon (see the [README](../README.md#recommended-pair)) is built for. Forks of it keep working here: they share the module id and keybox location, the WebUI names the fork's author so you can tell which one is installed, and nothing about the manufacturer matching changes.
+The **original Oh My Keymint by qwq233 is the preferred setup** and the one the recommended WebUI addon (see the [README](../README.md#recommended-pair)) is built for. Forks of it keep working here: they share the module id and keybox location, the WebUI names the fork's author so you can tell which one is installed, and nothing about the manufacturer matching changes. A Canary build of a keystore module (version ending in `-Canary`, such as the daily rebuilds of upstream's newest commit) is named after upstream's author, since its code is upstream's.
 
 Only one keystore module should stay active: they hook the same keystore path, and installing a second one usually disables or breaks the first.

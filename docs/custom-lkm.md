@@ -63,7 +63,7 @@ When the run is green, open your fork's **Releases**, **custom-lkm**, and downlo
 
 **Install a file** opens the module's own file picker (the one of the OMK WebUI addon: folders, sorting, search, the Download and Documents places), in the folder you used last, the first time in Download (`/sdcard/Download`, else wherever the phone keeps its download folder). It lists `.ko` files; **All files** shows the rest. The file you pick is checked that it is an arm64 kernel object named `rkpvb` built for exactly this kernel: its vermagic starts with this phone's `uname -r`, which the build sets from the dump. It keeps it in `/data/adb/rkp_mfr_auto_lkm/custom.ko`, where module updates leave it, and from then on **Hot load** and **Load at every boot** use it instead of a built-in object. **Remove mine** deletes it.
 
-Use **Hot load** first. Turn on **Load at every boot** only after a manual load worked: an object for a kernel this different from GKI is less tested, and the boot guard ([RKP-08](troubleshooting.md#rkp-08)) is there for the worst case, not as the test.
+Use **Hot load** first. Turn on **Load at every boot** only after a Hot load worked: an object for a kernel this different from GKI is less tested, and the boot guard ([RKP-08](troubleshooting.md#rkp-08)) is there for the worst case, not as the test.
 
 ## After a kernel or ROM update
 

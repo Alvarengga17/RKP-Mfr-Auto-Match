@@ -2,7 +2,7 @@
 
 [README](../../README.zh-CN.md) · [English](../how-it-works.md) · **简体中文**
 
-开机时（`post-fs-data`），模块先检测当前生效的密钥库模块及其密钥库（见[密钥库模块](keystore.md)），然后用 BusyBox 的 `awk` / `base64` / `od` 从证书扩展（`1.3.6.1.4.1.11129.2.1.30`，`map[3]`）中提取 RKP 厂商，并与 **Zygisk** 配合（必需：ReZygisk、Zygisk Next、BreZygisk、NeoZygisk、Magisk Zygisk，或任何兼容的 Zygisk 提供者）：
+开机时（`post-fs-data`），模块先检测当前生效的密钥库模块及其密钥库（见[密钥库模块](keystore.md)），然后用 BusyBox 的 `awk` / `base64` / `od` 从证书扩展（`1.3.6.1.4.1.11129.2.1.30`，`map[3]`）中提取 RKP 厂商，并与 **Zygisk** 配合（ReZygisk、Zygisk Next、BreZygisk、NeoZygisk、Magisk Zygisk，或任何兼容的 Zygisk 提供者），或在能加载时由本模块的内核对象完成（见[内核对象与 LKM 模式](#内核对象与-lkm-模式)）：
 
 - **默认模式**：通过 `resetprop -n` 将 `ro.product.manufacturer` 设为 RKP 厂商；当 Oh My Keymint 未启用时，`ro.product.manufacturer_for_attestation` 也设为同一值，启用时则跟随 OMK 的 `config.toml`。这样检测器可在无 Zygisk 映射的情况下通过；我们的 Zygisk `.so` 会立即调用 `DLCLOSE_MODULE_LIBRARY`（普通应用 / 检测器中不残留任何 Zygisk 映射）。
 - **Pixel 相机**：仅当真实 Pixel 相机（`com.google.android.GoogleCamera`）安装在真正的 Google Pixel 或基于 Pixel 的 ROM 上时，才恢复原始厂商（`Build.MANUFACTURER` + native 属性），以避免崩溃。GCam 移植版和 OEM 相机不做处理。
@@ -20,4 +20,15 @@
 
 如果密钥库不是 RKP（没有 `map[3]`），或手机已经匹配，则不会修改任何内容。
 
-同一次解析还会读取 `map[8]`，即密钥库 RKP 证书配置时记录的验证启动状态，并显示在密钥库卡片上。已签名的值永远不会被修改：它由 Google 的 RKP 服务器签入证书，因此所有校验它的应用都看到真实值（[RKP-07](troubleshooting.md#rkp-07)）。可选的内核补丁只改变 Duck Detector 在自身进程中读到的值，此时密钥库卡片会同时显示两者：`orange → green 仅 Duck`（[RKP-08](troubleshooting.md#rkp-08)）。
+同一次解析还会读取 `map[8]`，即密钥库 RKP 证书配置时记录的验证启动状态，并显示在密钥库卡片上。已签名的值永远不会被修改：它由 Google 的 RKP 服务器签入证书，因此所有校验它的应用都看到真实值（[RKP-07](troubleshooting.md#rkp-07)）。可选的内核补丁只改变 Duck Detector 和你所选应用在各自进程中读到的值，此时密钥库卡片会同时显示两者：`orange → green`（[RKP-08](troubleshooting.md#rkp-08)）。
+
+## 内核对象与 LKM 模式
+
+本模块为每个 GKI KMI（`android12-5.10` 至 `android17-6.18`）附带一个内核对象，由 `rkpvb_lkm.sh` 通过内置的 lkmloader 加载。它在所服务应用的线程上设置 CPU 硬件断点，因此不修改内存中的任何代码、GOT 或页面。它有两项工作：
+
+- **启动状态。** Duck Detector 和你开启的应用读到 `green`，而不是密钥库记录的启动状态（[RKP-08](troubleshooting.md#rkp-08)）。
+- **内核设置制造商**（设置中的开关，默认开启；关闭：`/data/adb/rkp_mfr_auto.vb_mfr_off`）。内核对象加载后，会在每个应用启动时改写该应用的 `Build.MANUFACTURER` 副本，给出本页所述的制造商（检测器和 Google 应用得到 keybox 的，其余得到真实的）。Zygisk 只处理内核做不到的部分：Pixel 相机修复、Android 17 检测器属性覆盖，以及比手机原值更长的值。由内核完成时首页显示 **模式：LKM**，否则显示 **模式：Zygisk** 及原因（对象未加载、已关闭、zygote 刚重启等）。
+
+**LKM 模式。** 未安装 Zygisk 提供者时，安装程序会尝试加载内核对象（一次热加载）。加载成功则以 LKM 模式安装并开启 **每次开机加载**，且不会为整个手机修改 `ro.product.manufacturer`，因为没有办法把真实值还给其他应用。此时首页的 Zygisk 一行显示 *使用 LKM，无需 Zygisk*。若对象无法加载，安装会停止：本模块需要 Zygisk，或能加载其对象的内核（[RKP-02](troubleshooting.md#rkp-02)）。之后安装 Zygisk 提供者即恢复常规方式。
+
+没有内置对象的内核：手动选择 KMI、从启动镜像制作，或自己构建（[你自己的 rkpvb.ko](custom-lkm.md)）。
