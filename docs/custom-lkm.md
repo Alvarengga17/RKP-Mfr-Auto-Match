@@ -13,6 +13,8 @@ A custom kernel built from a GKI branch can usually take the built-in object of 
 - **KMI**: pick yours (`android13-5.10`, ...) instead of **Auto**, then **Load now**. The choice stays until you set it back to Auto.
 - **Make from the boot image**: pick the partition, the active slot first (`boot_a`, `init_boot_a`, ...), or **Image file…** to pick a boot image (or a kernel by itself, `Image`, `Image.gz`, `Image.lz4`) with the file picker, and **Make & load**. It reads the kernel there (init_boot holds none, so its slot's `boot` is read), takes the KMI from the kernel's name or from your choice above, gives the built-in object that kernel's exact vermagic and loads it, as KernelSU's LKM install does with its KMI and partition choice. Only the kernel that runs now can be used: the other slot's after an OTA is refused. The object is written again from the built-in one at every load, so module updates keep it current; after a kernel update the plain object is used until you make it again. **Remove mine** goes back to the built-in object.
 
+The card shows these two only on a GKI kernel the module has an object for (its version, `5.10` to `6.18`). On any other kernel (`4.9` to `5.4`, or a version newer than the module) it shows the build-your-own options below instead; both sets stay hidden until the card has read which kind of kernel the phone runs.
+
 If the object still does not load (a layout check fails, or the kernel is not GKI at all), build your own below.
 
 ## 1. Dump the kernel info

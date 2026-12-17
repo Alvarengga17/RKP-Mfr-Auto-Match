@@ -56,6 +56,7 @@ if [ -n "$A64" ]; then
   cmp -s "$DL/rkpvb (1).ko" "$ADB/rkp_mfr_auto_lkm/custom.ko" && echo "ok   object kept outside the module folder" || { echo "FAIL custom.ko"; fail=1; }
   o=$(run RKPVB_TEST_PKGDIR="$T/none" sh $SH status)
   has "status: your own object" "$o" "RKPVB_SRC=custom"
+  has "status: no built-in object for 4.14, so the build-your-own options" "$o" "RKPVB_VARIANT=non-gki"
   has "status: built for" "$o" "RKPVB_CUSTOM_FOR=$REL"
   has "status: from which file" "$o" "RKPVB_CUSTOM_FROM=rkpvb (1).ko"
   # a load takes it (dry: stops before the insmod); after a kernel update it is refused, not loaded

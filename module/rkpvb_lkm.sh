@@ -89,6 +89,14 @@ pinned_kmi() {
   _p=$(head -n 1 "$KMI_PICK" 2>/dev/null)
   valid_kmi "$_p" && [ -f "$KODIR/$_p.ko" ] && printf '%s' "$_p"
 }
+# gki: the module ships an object for this kernel's version (5.10 on), so the KMI choice and "make from the boot image"
+# apply; non-gki: it does not (4.9 to 5.4, GKI 1.0, a version newer than the module), and only an object built in a
+# fork can load
+kernel_variant() {
+  _xy=$(printf '%s' "$(kernel_release)" | grep -oE '^[0-9]+\.[0-9]+' | head -n 1)
+  for _k in $(builtin_kmis); do [ -n "$_xy" ] && [ "${_k##*-}" = "$_xy" ] && { echo gki; return; }; done
+  echo non-gki
+}
 # the KMI a load uses: yours, else the detected one
 effective_kmi() { _e=$(pinned_kmi); [ -n "$_e" ] && { printf '%s' "$_e"; return; }; detect_kmi; }
 
@@ -336,6 +344,7 @@ cmd_status() {
   echo "RKPVB_KMI_AUTO=$(detect_kmi)"
   echo "RKPVB_KMI_PICK=$(pinned_kmi)"
   echo "RKPVB_KMIS=$(builtin_kmis)"
+  echo "RKPVB_VARIANT=$(kernel_variant)"
   echo "RKPVB_SLOT=$(slot)"
   echo "RKPVB_PARTS=$(list_parts | tr '\n' ' ' | sed 's/ $//')"
   echo "RKPVB_RELEASE=$(kernel_release)"

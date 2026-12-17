@@ -1110,36 +1110,40 @@
           <label class="switch"><input type="checkbox" id="lkmAutoToggle" /><span class="slider"></span></label>
         </div>
         <!-- the kernel object: the built-in one of the detected KMI or of the one you choose (custom GKI kernels whose
-             name leaves it out), one made from the boot image for this exact kernel, or your own built in a fork -->
+             name leaves it out), one made from the boot image for this exact kernel, or your own built in a fork.
+             Each set of options shows only for its own kind of kernel (rkpvb_lkm.sh status, RKPVB_VARIANT): the KMI
+             choice and "make from the boot image" for GKI kernels the module has an object for, "build your own" for
+             the others; both stay hidden until that is known. -->
         <div id="lkmOwnBox" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border);">
           <div class="setting-title" data-i18n="lkm.obj.title">Kernel object</div>
           <div class="kv-row" style="margin-top:6px;">
             <span class="kv-key" data-i18n="lkm.own.object">Object</span>
-            <span class="kv-val" id="lkmSrc">-</span>
+            <span class="kv-val"><span id="lkmSrc">-</span> <button type="button" class="btn-chip" id="lkmRemoveBtn" style="display:none;margin-left:6px;" data-i18n="lkm.own.remove">Remove mine</button></span>
           </div>
-          <div class="setting-row" style="margin-top:8px;align-items:center;">
-            <div>
-              <div class="setting-title" data-i18n="lkm.kmi.title">KMI</div>
-              <div class="setting-desc" data-i18n="lkm.kmi.desc">Auto reads it from the kernel's name. Custom GKI kernels often leave it out: choose yours.</div>
+          <div id="lkmGkiBox" style="display:none;">
+            <div class="setting-row" style="margin-top:8px;align-items:center;">
+              <div>
+                <div class="setting-title" data-i18n="lkm.kmi.title">KMI</div>
+                <div class="setting-desc" data-i18n="lkm.kmi.desc">Auto reads it from the kernel's name. Custom GKI kernels often leave it out: choose yours.</div>
+              </div>
+              <select id="lkmKmiSel" class="sort-select" style="flex:none;max-width:55%;" aria-label="KMI"></select>
             </div>
-            <select id="lkmKmiSel" class="sort-select" style="flex:none;max-width:55%;" aria-label="KMI"></select>
-          </div>
-          <div style="margin-top:12px;">
-            <div class="setting-title" data-i18n="lkm.make.title">Make from the boot image</div>
-            <div class="setting-desc" data-i18n="lkm.make.desc">Reads the kernel in the partition you pick (init_boot holds none: its slot's boot is read), fits the object of its KMI to that exact kernel and loads it.</div>
-            <div class="manual-row">
-              <select id="lkmPartSel" class="sort-select" style="flex:1;min-width:0;" aria-label="Boot image"></select>
-              <button type="button" class="btn-chip primary" id="lkmMakeBtn" data-i18n="lkm.make.btn">Make &amp; load</button>
+            <div style="margin-top:12px;">
+              <div class="setting-title" data-i18n="lkm.make.title">Make from the boot image</div>
+              <div class="setting-desc" data-i18n="lkm.make.desc">Reads the kernel in the partition you pick (init_boot holds none: its slot's boot is read), fits the object of its KMI to that exact kernel and loads it.</div>
+              <div class="manual-row">
+                <select id="lkmPartSel" class="sort-select" style="flex:1;min-width:0;" aria-label="Boot image"></select>
+                <button type="button" class="btn-chip primary" id="lkmMakeBtn" data-i18n="lkm.make.btn">Make &amp; load</button>
+              </div>
             </div>
           </div>
-          <div style="margin-top:12px;">
+          <div id="lkmBuildBox" style="display:none;margin-top:12px;">
             <div class="setting-title" data-i18n="lkm.own.title">Other kernels: build your own object</div>
             <div class="setting-desc" style="margin-top:2px;" data-i18n="lkm.own.desc">For a kernel the module ships no object for (non-GKI or custom): dump this kernel's info, build the object in your GitHub fork, then install it here.</div>
             <div class="setting-desc" id="lkmDumpResult" style="display:none;margin-top:6px;"></div>
             <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;">
               <button type="button" class="btn-chip" id="lkmDumpBtn" data-i18n="lkm.own.dump">Dump kernel info</button>
               <button type="button" class="btn-chip" id="lkmInstallBtn" data-i18n="lkm.own.install">Install a file</button>
-              <button type="button" class="btn-chip" id="lkmRemoveBtn" style="display:none;" data-i18n="lkm.own.remove">Remove mine</button>
               <button type="button" class="btn-chip" id="lkmGuideBtn" data-i18n="lkm.own.guide">Guide</button>
             </div>
           </div>
@@ -4577,6 +4581,10 @@
           : t("lkm.src.customOld", { rel: st.CUSTOM_FOR || "?", now: st.RELEASE || "?" }))
         : t("lkm.src.none", { rel: st.RELEASE || "?" });
       document.getElementById("lkmRemoveBtn").style.display = src === "custom" || src === "made" ? "" : "none";
+      // GKI kernels the module has an object for: the KMI choice and "make from the boot image"; any other kernel:
+      // "build your own"; neither until the loader said which
+      document.getElementById("lkmGkiBox").style.display = st.VARIANT === "gki" ? "" : "none";
+      document.getElementById("lkmBuildBox").style.display = st.VARIANT === "non-gki" ? "" : "none";
       renderKmiChoice(st);
       // apps that get the patch: the picked ones installed, plus the built-in one when it is installed
       var na = (parseInt(st.APPS || "0", 10) || 0) + (st.UID && st.UID !== "none" ? 1 : 0);

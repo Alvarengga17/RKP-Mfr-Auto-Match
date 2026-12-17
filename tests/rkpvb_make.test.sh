@@ -51,6 +51,11 @@ REL=$CUSTOM
 o=$(st)
 has "kmis: the objects the module has" "$o" "RKPVB_KMIS=android12-5.10 android13-5.10 android14-6.1"
 has "a custom kernel's name gives no KMI" "$o" "RKPVB_KMI_AUTO=$"
+# which options the card shows: gki when the module has an object for the kernel's version, else non-gki
+has "variant: a custom GKI kernel" "$o" "RKPVB_VARIANT=gki"
+has "variant: 6.1" "$(REL=6.1.99-android14-11 st)" "RKPVB_VARIANT=gki"
+has "variant: 4.14 is not GKI" "$(REL=4.14.186-perf+ st)" "RKPVB_VARIANT=non-gki"
+has "variant: a version the module has no object for" "$(REL=5.15.123-android14-11 st)" "RKPVB_VARIANT=non-gki"
 check "so a load stops at no-kmi" "$(run RKPVB_TEST_RELEASE=$CUSTOM sh "$S" load | head -n 1)" "RKPVB_STATE=no-kmi"
 check "setkmi: an unknown one" "$(run sh "$S" setkmi android99-9.9)" "RKPVB_SETKMI=no-ko"
 check "setkmi: not a KMI" "$(run sh "$S" setkmi '../../x-1.2')" "RKPVB_SETKMI=bad"
