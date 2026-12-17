@@ -207,6 +207,16 @@
     }
 
     .btn-chip.locked { opacity: 0.45; }
+    /* A card or box busy with a slow job (dump, install, load, save log): greyed out with a turning spinner over it,
+       as in the OMK WebUI addon; taps are ignored until it is done. */
+    .busy-wait { position: relative; pointer-events: none; }
+    .busy-wait > * { opacity: .45; transition: opacity .12s; }
+    .busy-wait::after {
+      content: ''; position: absolute; top: 50%; left: 50%; width: 26px; height: 26px; margin: -13px 0 0 -13px;
+      border: 3px solid var(--btn-border, var(--border)); border-top-color: var(--accent); border-radius: 50%;
+      animation: busy-spin .8s linear infinite; pointer-events: none;
+    }
+    @keyframes busy-spin { to { transform: rotate(360deg); } }
 
     /* update progress: one bar and the live output under it */
     .prog { margin: 12px 0 4px; }
@@ -2267,6 +2277,21 @@
     return cmd + "else sh " + run + "fi";
   }
 
+  // A slow job on a card: grey it out with a spinner (.busy-wait) until fn's promise settles. The class is painted
+  // first, so the spinner shows even while the root shell call runs.
+  function nextFrame() {
+    return new Promise(function (r) {
+      var done = false, go = function () { if (!done) { done = true; r(); } };
+      try { requestAnimationFrame(function () { requestAnimationFrame(go); }); } catch (e) { go(); }
+      setTimeout(go, 80);                    // no frames while hidden: do not wait for one
+    });
+  }
+  function withBusyEl(el, fn) {
+    if (el) { el.classList.add("busy-wait"); el.setAttribute("aria-busy", "true"); }
+    var done = function () { if (el) { el.classList.remove("busy-wait"); el.removeAttribute("aria-busy"); } };
+    return nextFrame().then(fn).then(function (v) { done(); return v; }, function (e) { done(); throw e; });
+  }
+
   function ksuExec(cmd) {
     return new Promise(function (resolve) {
       if (typeof window.ksu === "undefined" || typeof window.ksu.exec !== "function") {
@@ -4147,7 +4172,10 @@
   document.getElementById("updShowBtn").addEventListener("click", function () { updWinOpen(true); updWinClosable(true); });
   document.getElementById("updReportBtn").addEventListener("click", reportUpdateBug);
   document.getElementById("statusBanner").addEventListener("click", devTap);
-  document.getElementById("devSaveBtn").addEventListener("click", saveDevLog);
+  document.getElementById("devSaveBtn").addEventListener("click", function () {
+    if (!document.getElementById("debugLogToggle").checked || devBusy) { saveDevLog(); return; }   // just its toast
+    withBusyEl(document.getElementById("devBox"), saveDevLog);
+  });
   document.getElementById("updCloseNowBtn").addEventListener("click", closeManager);
   document.getElementById("updCancelBtn").addEventListener("click", function () {
     stopClose();
@@ -4343,7 +4371,7 @@
   });
   document.getElementById("lkmLoadBtn").addEventListener("click", function () {
     var b = this; b.disabled = true;
-    ksuExec("sh " + RKPVB_SH + " load").then(function (res) {
+    withBusyEl(document.getElementById("lkmCard"), function () { return ksuExec("sh " + RKPVB_SH + " load"); }).then(function (res) {
       var out = (res && res.stdout) || "", ok = out.indexOf("RKPVB_STATE=loaded") === 0 || out.indexOf("loaded-insmod") >= 0;
       showToast(ok ? t("toast.lkmLoaded") : lkmStateLabel((out.match(/^RKPVB_STATE=(.*)$/m) || [])[1] || ""), 0, ok ? "" : "RKP-08");
       b.disabled = false; loadLkmStatus();
@@ -4351,7 +4379,7 @@
   });
   document.getElementById("lkmUnloadBtn").addEventListener("click", function () {
     var b = this; b.disabled = true;
-    ksuExec("sh " + RKPVB_SH + " unload").then(function () { showToast(t("toast.lkmUnloaded")); b.disabled = false; loadLkmStatus(); });
+    withBusyEl(document.getElementById("lkmCard"), function () { return ksuExec("sh " + RKPVB_SH + " unload"); }).then(function () { showToast(t("toast.lkmUnloaded")); b.disabled = false; loadLkmStatus(); });
   });
   // Your own object (docs/custom-lkm.md): dump this kernel's info to Download, install the result from Download.
   function kvOut(out) {
@@ -4361,7 +4389,7 @@
   }
   document.getElementById("lkmDumpBtn").addEventListener("click", function () {
     var b = this; b.disabled = true;
-    ksuExec("sh " + RKPVB_SH + " dump").then(function (res) {
+    withBusyEl(document.getElementById("lkmOwnBox"), function () { return ksuExec("sh " + RKPVB_SH + " dump"); }).then(function (res) {
       var o = kvOut(res.stdout), el = dyn(document.getElementById("lkmDumpResult"));
       b.disabled = false;
       if (!o.DUMP) { showToast(t("lkm.dump.failed"), 0, "RKP-09"); return; }
@@ -4374,7 +4402,7 @@
   });
   document.getElementById("lkmInstallBtn").addEventListener("click", function () {
     var b = this; b.disabled = true;
-    ksuExec("sh " + RKPVB_SH + " install").then(function (res) {
+    withBusyEl(document.getElementById("lkmOwnBox"), function () { return ksuExec("sh " + RKPVB_SH + " install"); }).then(function (res) {
       var o = kvOut(res.stdout), r = o.INSTALL || "copy-failed";
       b.disabled = false;
       var msg = t("lkm.inst." + r, { file: o.INSTALL_FILE || "rkpvb.ko", "for": o.INSTALL_FOR || "?", now: lkmSt.RELEASE || "?" });
