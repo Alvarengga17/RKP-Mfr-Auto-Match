@@ -4,8 +4,8 @@
 // ===========================================================================
 //
 // WHAT THIS DOES, IN ONE SENTENCE
-//   Inside Duck Detector (always) and the apps the user picked (WebUI: Apps,
-//   Boot state), right before the app reads the RKP provisioning-info
+//   Inside Duck Detector (always) and the apps the user picked (WebUI: Boot
+//   state switch under each app), right before the app reads the RKP provisioning-info
 //   extension's vb_state (CBOR map key 8) out of an attestation certificate,
 //   rewrite that value so the app sees "green" instead of the device's real
 //   orange/yellow/red boot state - without touching the certificate's signed

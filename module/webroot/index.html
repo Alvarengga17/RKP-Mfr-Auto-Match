@@ -558,6 +558,14 @@
     .switch input:checked + .slider::before {
       transform: translateX(20px);
     }
+    /* the boot-state switches (Settings and each app): green, yellow when the keybox's RKP state is yellow */
+    .switch.vb input:checked + .slider { background: var(--ok); }
+    .switch.vb.yellow input:checked + .slider { background: #eab308; }
+    .switch.mini { width: 34px; height: 20px; margin-top: 0; }
+    .switch.mini .slider::before { width: 16px; height: 16px; left: 2px; top: 2px; }
+    .switch.mini input:checked + .slider::before { transform: translateX(14px); }
+    .vb-pick { display: inline-flex; align-items: center; gap: 6px; margin-top: 5px; font-size: 11px; color: var(--text-muted); cursor: pointer; }
+    .vb-pick.locked { cursor: not-allowed; }
 
     /* Theme picker */
     .theme-grid {
@@ -980,17 +988,6 @@
     <section id="tab-apps" class="tab-panel">
       <div class="card">
         <div class="card-title" id="appsTitle" data-i18n="apps.cardTitle.black">App Blacklist (Kept Spoofed)</div>
-        <!-- what the switches in the list set: the manufacturer spoof, or the green boot state (kernel patch) -->
-        <div class="theme-grid" id="layerGrid" role="group" aria-label="What the switches set" style="margin:0 0 10px;">
-          <button type="button" class="theme-opt active" data-layer-choice="mfr"><span data-i18n="apps.layer.mfr">Manufacturer</span></button>
-          <button type="button" class="theme-opt" data-layer-choice="vb"><span data-i18n="apps.layer.vb">Boot state</span></button>
-        </div>
-        <div id="vbAppsBox" style="display:none;">
-          <div class="setting-desc" style="margin-bottom:6px;" data-i18n="apps.vb.desc">Turn on an app to make it read a green RKP boot state, as Duck Detector (always on) does. The kernel patch changes only what that app reads, in its own process: the real boot state and every other app stay as they are.</div>
-          <div class="setting-desc" id="vbAppsState" style="margin-bottom:6px;"></div>
-          <div style="margin-bottom:10px;"><button type="button" class="btn-chip" id="vbAppsLkmBtn" data-i18n="lkm.manage">Kernel patch settings</button></div>
-        </div>
-        <div id="mfrOnlyTop">
         <div id="appsWarn" class="sb-card" style="display:none;" role="alert">
           <div class="sb-title" data-i18n="apps.warn.title">Changing these settings can break apps</div>
           <div class="sb-body" data-i18n="apps.warn.body">Turning an app on or off, or switching between Blacklist and Whitelist, re-routes attestation and restarts the keystore path for the apps you change. Some apps — banking and wallet apps, Google Messages RCS, and attestation checkers like Key Attestation — can stop working or sign you out until you reopen or reinstall them. Change as few apps as you need, and if one breaks afterwards, see the Troubleshooting guide (reinstalling the app usually fixes it).</div>
@@ -1008,7 +1005,6 @@
         <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:10px;">
           <button type="button" class="btn-chip primary" id="restartAppsBtn" data-i18n="btn.restartApps" disabled>Force Stop &amp; Clear Cache</button>
           <span id="restartAppsHint" class="setting-desc" style="margin:0;" data-i18n="apps.restartHint.black">Change a blacklist toggle to enable.</span>
-        </div>
         </div>
         <input type="search" id="appSearch" class="search-input" placeholder="Search app name or package..." data-i18n-placeholder="apps.search" />
         <div class="filter-row">
@@ -1050,6 +1046,15 @@
         <div class="card-title" data-i18n="lkm.title">Green boot state for picked apps (kernel)</div>
         <div class="setting-desc" data-i18n="lkm.desc"></div>
         <div class="setting-desc" id="lkmNotNeeded" style="display:none;margin-top:8px;" data-i18n="lkm.notNeeded">Your keybox's RKP certificate records green, or no boot state: there is nothing to warn about, so this is not needed.</div>
+        <!-- the boot-state switch under each app in the Apps tab: on by default; greyed out and off when the keybox's
+             RKP certificate needs nothing (green, no boot state, not an RKP keybox) -->
+        <div class="setting-row" style="margin-top:10px;">
+          <div>
+            <div class="setting-title"><span data-i18n="lkm.perApp">Boot state switch on each app</span> <span id="vbPerAppPill"></span></div>
+            <div class="setting-desc" data-i18n="lkm.perAppDesc">Adds a small Boot state switch under every app in the Apps tab: an app you turn on reads a green boot state, in its own process only. Duck Detector always gets it. Off: only Duck does; your picks are kept.</div>
+          </div>
+          <label class="switch vb" id="vbPerAppSwitch"><input type="checkbox" id="vbPerAppToggle" disabled /><span class="slider"></span></label>
+        </div>
         <div class="kv-row" style="margin-top:8px;">
           <span class="kv-key" data-i18n="lkm.status">Kernel patch</span>
           <span class="kv-val" id="lkmStatus">-</span>
@@ -1334,15 +1339,17 @@
   var EXCLUDE_PATH = "/data/adb/rkp_mfr_auto.exclude";
   var PKG_RE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/;
   // Apps picked for the green boot state (kernel patch), one package per line; Duck Detector is always on and never
-  // listed. The Apps tab's layer switch decides whether the list's switches set this or the manufacturer spoof.
+  // listed. Each app in the Apps tab has a small Boot state switch for it, unless the Settings switch turned them off
+  // (VB_OFF_PATH exists: only Duck gets the patch; the picks stay for later).
   var VB_APPS_PATH = "/data/adb/rkp_mfr_auto.vb_apps";
+  var VB_OFF_PATH = "/data/adb/rkp_mfr_auto.vb_apps_off";
   // The OMK WebUI addon opens this WebUI on a card by leaving this short-lived hint just before it does (crosswebui.sh):
-  // "lkm" = the kernel patch card in Settings, "vbapps" = the Apps tab on Boot state.
+  // "lkm" = the kernel patch card in Settings, "vbapps" = the Apps tab (its Boot state switches).
   var OPEN_HINT = "/data/adb/rkp_mfr_auto.open_hint";
   var DUCK_PKG = "com.eltavine.duckdetector";
   var vbApps = {};
-  var appLayer = "mfr";
-  try { if (localStorage.getItem("rkpAppLayer") === "vb") appLayer = "vb"; } catch (e) {}
+  var vbPerApp = true;    // the Settings switch: a Boot state switch on each app (default on)
+  try { localStorage.removeItem("rkpAppLayer"); } catch (e) {}   // the old Apps tab layer switch
   var CAM_AUTO_PATH = "/data/adb/rkp_mfr_auto.cam_auto";
   var camPkgs = {};
   var MODE_PATH = "/data/adb/rkp_mfr_auto.mode";
@@ -1572,7 +1579,7 @@
       "vb.spoofedWait": "Real boot state: {real}. The kernel patch is loaded and Duck Detector and the apps you picked will see {seen} the next time they read the certificate (open them or scan again). The real value and every other app are unchanged.",
       "vb.note": "This keybox's RKP certificate records the boot state \"{state}\". Google's RKP server signed it in when the phone this key came from was provisioned. Duck Detector checks that signature and, since its 16 Dec 2026 update, warns \"RKP verified boot\" for anything but green. The signed value cannot be changed, so a keybox whose RKP certificate records green, or no boot state, is the clean fix; the kernel patch (Settings) only changes what Duck and the apps you pick read, in their own processes.",
       "lkm.title": "Green boot state for picked apps (kernel)",
-      "lkm.desc": "A kernel object sets a CPU hardware breakpoint on the threads of the apps you pick (Apps tab, Boot state), and rewrites the boot state they read to \"green\" — no code or GOT bytes change, so hook scans see nothing. The real device state and every other app are never changed.",
+      "lkm.desc": "A kernel object sets a CPU hardware breakpoint on the threads of the apps you pick (the Boot state switch under each app in the Apps tab), and rewrites the boot state they read to \"green\" — no code or GOT bytes change, so hook scans see nothing. The real device state and every other app are never changed.",
       "lkm.apps": "Apps",
       "lkm.appsVal": "{n} app(s)",
       "lkm.pick": "Pick apps",
@@ -1615,6 +1622,14 @@
       "lkm.boot": "At last boot",
       "lkm.manage": "Kernel patch settings",
       "lkm.notNeeded": "Your keybox's RKP certificate records green, or no boot state: there is nothing to warn about, so this is not needed.",
+      "lkm.notNeededNoRkp": "Your keybox has no RKP certificate, so it records no boot state to warn about: this is not needed.",
+      "lkm.perApp": "Boot state switch on each app",
+      "lkm.perAppDesc": "Adds a small Boot state switch under every app in the Apps tab: an app you turn on reads a green boot state, in its own process only. Duck Detector always gets it. Off: only Duck does; your picks are kept.",
+      "apps.vbPick": "Boot state",
+      "apps.count.vbMore": " · boot state: {v} + Duck",
+      "toast.vbSwitchOn": "Boot state switches on: your picked apps get it again",
+      "toast.vbSwitchOff": "Boot state switches off: only Duck Detector gets the green boot state",
+      "toast.vbSwitchFailed": "Could not change the Boot state switch",
       "lkm.st.loaded": "loaded (kernel breakpoint)",
       "lkm.st.loadedInsmod": "loaded via insmod",
       "lkm.st.off": "not loaded",
@@ -1630,16 +1645,7 @@
       "toast.vbApplied": "Boot state: applied",
       "toast.vbSavedOff": "Saved: applies when the kernel patch loads",
       "toast.vbFailed": "Could not apply the boot-state app list",
-      "apps.layer.mfr": "Manufacturer",
-      "apps.layer.vb": "Boot state",
-      "apps.vb.title": "Green boot state (kernel patch)",
-      "apps.vb.desc": "Turn on an app to make it read a green RKP boot state, as Duck Detector (always on) does. The kernel patch changes only what that app reads, in its own process: the real boot state and every other app stay as they are.",
-      "apps.vb.live": "Kernel patch loaded: a change applies at once (reopen the app to have it check again).",
-      "apps.vb.off": "Kernel patch not loaded: your picks apply when it loads.",
-      "apps.vb.noKo": "This kernel has no kernel patch yet, so the picks do nothing for now.",
       "apps.vbLocked": "Duck Detector always gets the green boot state; it can't be turned off.",
-      "apps.count.vb": "{n} installed ({v} turned on, plus Duck)",
-      "apps.sort.vb": "Sort: Turned on",
       "toast.lkmUnloaded": "Boot-state patch unloaded",
       "toast.lkmAuto": "Load at boot turned on",
       "toast.lkmAutoOff": "Load at boot turned off",
@@ -1974,7 +1980,7 @@
       "vb.spoofedWait": "真实启动状态：{real}。内核补丁已加载，Duck Detector 及你选择的应用下次读取证书时（打开它们或重新扫描）将看到 {seen}。真实值和其他所有应用都不受影响。",
       "vb.note": "此密钥库的 RKP 证书记录的启动状态为“{state}”。这是该密钥所属手机在配置时由 Google 的 RKP 服务器签入证书的。Duck Detector 会校验该签名，并自 2026 年 12 月 16 日的更新起，对非 green 的值显示“RKP verified boot”警告。已签名的值无法被修改，记录为 green（或未记录启动状态）的密钥库才是干净的解决方案；内核补丁（设置）只改变 Duck 及你选择的应用在自身进程内读到的值。",
       "lkm.title": "为所选应用伪装启动状态（内核）",
-      "lkm.desc": "内核模块在你选择的应用（应用页，启动状态）的线程上设置 CPU 硬件断点，把它们读到的启动状态改写为“green”——不改动任何代码或 GOT 字节，因此 hook 扫描无法发现。设备的真实状态和其他所有应用都不会被改变。",
+      "lkm.desc": "内核模块在你选择的应用（应用页中每个应用下方的启动状态开关）的线程上设置 CPU 硬件断点，把它们读到的启动状态改写为“green”——不改动任何代码或 GOT 字节，因此 hook 扫描无法发现。设备的真实状态和其他所有应用都不会被改变。",
       "lkm.apps": "应用",
       "lkm.appsVal": "{n} 个应用",
       "lkm.pick": "选择应用",
@@ -2017,6 +2023,14 @@
       "lkm.boot": "上次开机",
       "lkm.manage": "内核补丁设置",
       "lkm.notNeeded": "你的密钥库 RKP 证书记录为 green，或未记录启动状态：不会因此出现警告，因此无需此功能。",
+      "lkm.notNeededNoRkp": "你的密钥库没有 RKP 证书，因此没有会引起警告的启动状态：无需此功能。",
+      "lkm.perApp": "每个应用的启动状态开关",
+      "lkm.perAppDesc": "在应用页每个应用下方添加一个小的启动状态开关：开启的应用读到 green 启动状态，仅在其自身进程内。Duck Detector 始终获得。关闭：只有 Duck 获得；你的选择会保留。",
+      "apps.vbPick": "启动状态",
+      "apps.count.vbMore": " · 启动状态：{v} 个 + Duck",
+      "toast.vbSwitchOn": "启动状态开关已开启：你选择的应用重新获得它",
+      "toast.vbSwitchOff": "启动状态开关已关闭：只有 Duck Detector 获得绿色启动状态",
+      "toast.vbSwitchFailed": "无法更改启动状态开关",
       "lkm.st.loaded": "已加载（内核断点）",
       "lkm.st.loadedInsmod": "已通过 insmod 加载",
       "lkm.st.off": "未加载",
@@ -2032,16 +2046,7 @@
       "toast.vbApplied": "启动状态：已应用",
       "toast.vbSavedOff": "已保存：内核补丁加载后生效",
       "toast.vbFailed": "无法应用启动状态应用列表",
-      "apps.layer.mfr": "厂商",
-      "apps.layer.vb": "启动状态",
-      "apps.vb.title": "绿色启动状态（内核补丁）",
-      "apps.vb.desc": "开启某个应用后，它读到的 RKP 启动状态为 green，与 Duck Detector（始终开启）相同。内核补丁只改变该应用在自身进程中读到的值：真实启动状态和其他所有应用都保持原样。",
-      "apps.vb.live": "内核补丁已加载：更改立即生效（重新打开应用即可重新检测）。",
-      "apps.vb.off": "内核补丁未加载：你的选择会在它加载时生效。",
-      "apps.vb.noKo": "此内核暂无内核补丁，因此这些选择目前不起作用。",
       "apps.vbLocked": "Duck Detector 始终获得绿色启动状态，无法关闭。",
-      "apps.count.vb": "已安装 {n} 个（已开启 {v} 个，另加 Duck）",
-      "apps.sort.vb": "排序：已开启优先",
       "toast.lkmUnloaded": "已卸载启动状态补丁",
       "toast.lkmAuto": "已开启开机加载",
       "toast.lkmAutoOff": "已关闭开机加载",
@@ -2400,7 +2405,6 @@
       loadInstalledApps();
     }
     if (target === "settings") { loadBackups(); loadLkmStatus(); }
-    if (target === "apps" && appLayer === "vb") loadLkmStatus();
   }
 
   function applyTheme(theme, notify) {
@@ -2760,7 +2764,10 @@
       // map[8]: the Verified Boot state the keybox's RKP certificate was provisioned with, signed by Google's RKP
       // server. Duck Detector warns about anything but green; a signed value cannot be changed on the phone (RKP-07).
       vbReal = isRkp && rkpMfr ? String(data.RKP_VB || "").toLowerCase() || "none" : "";
+      vbKnown = true;
       renderVb();
+      renderVbSetting();
+      if (appsLoaded) renderWhitelist();   // the Boot state switches follow what the keybox records
       if (vbReal && vbReal !== "none" && vbReal !== "green") loadLkmStatus();
       var attestNote = document.getElementById("attestNote");
       if (attestMfr && rkpMfr && attestMfr !== rkpMfr) {
@@ -2824,19 +2831,12 @@
     if (el) el.setAttribute("data-i18n", key);
   }
   function renderAppsMode() {
-    var black = listMode === "black", vb = appLayer === "vb";
-    setI18nKey("appsTitle", vb ? "apps.vb.title" : black ? "apps.cardTitle.black" : "apps.cardTitle");
+    var black = listMode === "black";
+    setI18nKey("appsTitle", black ? "apps.cardTitle.black" : "apps.cardTitle");
     setI18nKey("appsDesc", black ? "apps.desc.black" : "apps.desc");
     setI18nKey("modeDesc", black ? "apps.mode.descBlack" : "apps.mode.descWhite");
     setI18nKey("restartAppsHint", black ? "apps.restartHint.black" : "apps.restartHint");
-    setI18nKey("sortListedOpt", vb ? "apps.sort.vb" : black ? "apps.sort.blacklisted" : "apps.sort.whitelisted");
-    // the Boot state layer has no list mode, restart button or manual add: its picks apply live through the kernel
-    document.getElementById("mfrOnlyTop").style.display = vb ? "none" : "";
-    document.getElementById("manualAddBox").style.display = vb ? "none" : "";
-    document.getElementById("vbAppsBox").style.display = vb ? "" : "none";
-    var lb = document.querySelectorAll("[data-layer-choice]");
-    for (var j = 0; j < lb.length; j++) lb[j].classList.toggle("active", lb[j].getAttribute("data-layer-choice") === appLayer);
-    if (vb) renderVbAppsState();
+    setI18nKey("sortListedOpt", black ? "apps.sort.blacklisted" : "apps.sort.whitelisted");
     var btns = document.querySelectorAll("[data-mode-choice]");
     for (var i = 0; i < btns.length; i++) {
       btns[i].classList.toggle("active", btns[i].getAttribute("data-mode-choice") === listMode);
@@ -2868,8 +2868,8 @@
 
   function appTitle(a) { return appLabels[a.pkg] || a.pkg; }
   function byTitle(a, b) { return appTitle(a).localeCompare(appTitle(b)) || a.pkg.localeCompare(b.pkg); }
-  // whether an app's switch is on in the layer shown (manufacturer list or boot-state picks)
-  function appOn(a) { return appLayer === "vb" ? !!vbApps[a.pkg] : a.excluded; }
+  // for the "turned on first" sort: the manufacturer switch counts most, then the Boot state switch (when shown)
+  function appOn(a) { return (a.excluded ? 2 : 0) + (vbShown() && vbApps[a.pkg] ? 1 : 0); }
   function sortAppItems(list) {
     var dir = appSortAsc ? 1 : -1;
     return list.slice().sort(function (a, b) {
@@ -2878,7 +2878,7 @@
       if (ad !== bd) return ad ? -1 : 1;
       if (appSortKey === "whitelisted") {
         var ao = appOn(a), bo = appOn(b);
-        if (ao !== bo) return (ao ? -1 : 1) * dir;
+        if (ao !== bo) return (bo - ao) * dir;
         return byTitle(a, b);
       }
       if (appSortKey === "install") {
@@ -3027,15 +3027,15 @@
       return !q || a.pkg.toLowerCase().indexOf(q) >= 0 || (appLabels[a.pkg] || "").toLowerCase().indexOf(q) >= 0;
     }));
 
-    var vbl = appLayer === "vb";
+    var vbl = vbShown(), tone = vbTone();
     var excludedCount = 0, vbCount = 0;
     for (var i = 0; i < installedApps.length; i++) {
       if (installedApps[i].excluded && !isAlwaysHandled(installedApps[i].pkg)) excludedCount++;
       if (vbApps[installedApps[i].pkg] && !installedApps[i].missing) vbCount++;
     }
     var shown = filtered.filter(function (a) { return !a.missing; }).length;
-    countEl.textContent = vbl ? t("apps.count.vb", { n: shown, v: vbCount })
-      : t(listMode === "black" ? "apps.count.black" : "apps.count", { n: shown, e: excludedCount });
+    countEl.textContent = t(listMode === "black" ? "apps.count.black" : "apps.count", { n: shown, e: excludedCount }) +
+      (vbl ? t("apps.count.vbMore", { v: vbCount }) : "");
 
     if (filtered.length === 0) {
       container.innerHTML = '<div class="setting-desc">' + escapeHtml(t("apps.noMatch")) + "</div>";
@@ -3049,17 +3049,22 @@
         : det ? '<span class="pill info">' + escapeHtml(t("common.detector")) + "</span>"
         : a.type === "sys" ? '<span class="pill info">' + escapeHtml(t("common.system")) + "</span>" : "";
       // a detector is always spoofed: its toggle is locked (disabled) and set to the spoofed position for the mode
-      // (on in Blacklist = kept spoofed, off in Whitelist = not kept real), whatever a stale list entry said. In the
-      // Boot state layer Duck is always on too: locked and on.
-      var checked = vbl ? (det || !!vbApps[a.pkg]) : det ? (listMode === "black") : a.excluded;
+      // (on in Blacklist = kept spoofed, off in Whitelist = not kept real), whatever a stale list entry said.
+      var checked = det ? (listMode === "black") : a.excluded;
       var label = appLabels[a.pkg] || "";
+      // the small Boot state switch under the name (Settings switch on, and the keybox's RKP state needs it): Duck's
+      // is always on, locked
+      var vbSw = !vbl || a.missing ? "" : '<div><label class="vb-pick' + (det ? " locked" : "") + '"' +
+        (det ? ' title="' + escapeHtml(t("apps.vbLocked")) + '"' : "") + '><span class="switch mini vb' + (tone === "yellow" ? " yellow" : "") +
+        '"><input type="checkbox" class="vb-toggle" data-pkg="' + escapeHtml(a.pkg) + '"' + (det || vbApps[a.pkg] ? " checked" : "") +
+        (det ? " disabled" : "") + ' /><span class="slider"></span></span><span>' + escapeHtml(t("apps.vbPick")) + "</span></label></div>";
       html += '<div class="app-item">' + appIconHtml(a.pkg, a.missing) + '<div class="app-info">' +
         (label && label !== a.pkg
           ? '<div class="app-name">' + escapeHtml(label) + '</div><div class="app-pkg">' + escapeHtml(a.pkg) + "</div>"
           : '<div class="app-pkg" style="color:var(--text);font-size:12px;">' + escapeHtml(a.pkg) + "</div>") +
-        (badge ? '<div style="margin-top:4px;">' + badge + "</div>" : "") +
-        '</div><label class="switch"' + (det ? ' title="' + escapeHtml(t(vbl ? "apps.vbLocked" : "apps.detectorLocked")) + '"' : "") +
-        '><input type="checkbox" class="' + (vbl ? "vb-toggle" : "wl-toggle") + '" data-pkg="' + escapeHtml(a.pkg) + '"' +
+        (badge ? '<div style="margin-top:4px;">' + badge + "</div>" : "") + vbSw +
+        '</div><label class="switch"' + (det ? ' title="' + escapeHtml(t("apps.detectorLocked")) + '"' : "") +
+        '><input type="checkbox" class="wl-toggle" data-pkg="' + escapeHtml(a.pkg) + '"' +
         (checked ? " checked" : "") + (det ? " disabled" : "") + " />" +
         '<span class="slider"></span></label></div>';
     });
@@ -3081,11 +3086,41 @@
       loadLkmStatus();
     });
   }
-  function renderVbAppsState() {
-    var el = dyn(document.getElementById("vbAppsState")), st = lkmSt.STATE || "";
-    el.textContent = /^loaded/.test(st) ? t("apps.vb.live")
-      : (st === "no-kmi" || st === "no-ko") ? t("apps.vb.noKo") : t("apps.vb.off");
+  // The Settings switch: on/off as saved, but greyed out and off while the keybox's RKP certificate needs nothing
+  // (green, no boot state, not an RKP keybox). Its colour is green, or yellow when the keybox records yellow.
+  function loadVbPerApp() {
+    return ksuExec('[ -f "' + VB_OFF_PATH + '" ] && echo VBOFF=1').then(function (res) {
+      vbPerApp = !/VBOFF=1/.test(String(res.stdout || ""));
+      renderVbSetting();
+      if (appsLoaded) renderWhitelist();
+    });
   }
+  function renderVbSetting() {
+    var need = vbNeeded();
+    var sw = document.getElementById("vbPerAppSwitch"), cb = document.getElementById("vbPerAppToggle");
+    sw.classList.toggle("yellow", vbTone() === "yellow");
+    cb.disabled = !need;
+    cb.checked = need && vbPerApp;
+    var pill = document.getElementById("vbPerAppPill");
+    pill.innerHTML = !vbKnown || !vbReal ? "" : '<span class="pill ' + (vbReal === "green" ? "ok" : vbReal === "none" ? "info" : "warn") + '">' +
+      escapeHtml(vbReal === "none" ? t("vb.none") : vbReal) + "</span>";
+    document.getElementById("lkmPickBtn").style.display = vbShown() ? "" : "none";
+  }
+  document.getElementById("vbPerAppToggle").addEventListener("change", function () {
+    var on = this.checked;
+    if (!vbNeeded()) { renderVbSetting(); return; }
+    ksuExec((on ? 'rm -f "' + VB_OFF_PATH + '"' : ': > "' + VB_OFF_PATH + '" && chmod 0644 "' + VB_OFF_PATH + '"') +
+      " 2>/dev/null; sh " + RKPVB_SH + ' sync; [ -f "' + VB_OFF_PATH + '" ] && echo VBOFF=1').then(function (res) {
+      var out = String(res.stdout || "");
+      vbPerApp = !/VBOFF=1/.test(out);
+      if (vbPerApp !== on) showToast(t("toast.vbSwitchFailed"), 0, "RKP-08");
+      else if (/RKPVB_SYNC=failed/.test(out)) showToast(t("toast.vbFailed"), 0, "RKP-08");
+      else showToast(t(on ? "toast.vbSwitchOn" : "toast.vbSwitchOff"));
+      renderVbSetting();
+      if (appsLoaded) renderWhitelist();
+      loadLkmStatus();
+    });
+  });
 
   function saveExcludeList() {
     var custom = installedApps
@@ -4310,6 +4345,11 @@
 
   // --- RKP map[8] on the Keybox card: the real value, and what Duck reads once the kernel patch is loaded ---
   var vbReal = "";     // the keybox's map[8], lower case; "none" = not recorded; "" = not an RKP keybox
+  var vbKnown = false; // vbReal has been read (the Home status)
+  // the Boot state switches are of use only when the keybox's RKP certificate records something other than green
+  function vbNeeded() { return vbKnown && !!vbReal && vbReal !== "none" && vbReal !== "green"; }
+  function vbShown() { return vbPerApp && vbNeeded(); }
+  function vbTone() { return vbReal === "yellow" ? "yellow" : "green"; }
   var lkmSt = {};      // the last `rkpvb_lkm.sh status` (STATE, PATCHED, AUTO, BOOT, ...)
   function renderVb() {
     var row = document.getElementById("kbVbRow"), el = dyn(document.getElementById("kbVb"));
@@ -4338,8 +4378,11 @@
     note.style.display = "";
   }
   function syncLkmNeeded() {
-    // Settings card: not needed when the keybox records green or no boot state (unknown before the status is read)
-    document.getElementById("lkmNotNeeded").style.display = vbReal === "green" || vbReal === "none" ? "" : "none";
+    // Settings card: not needed when the keybox records green or no boot state, or is not an RKP keybox (unknown
+    // before the status is read)
+    var nn = dyn(document.getElementById("lkmNotNeeded"));
+    nn.style.display = vbKnown && !vbNeeded() ? "" : "none";
+    nn.textContent = t(vbReal ? "lkm.notNeeded" : "lkm.notNeededNoRkp");
   }
 
   // --- boot-state LKM control (Settings card; Home shows only the result on the Keybox card; the apps it covers
@@ -4374,7 +4417,12 @@
       // apps that get the patch: the picked ones installed, plus the built-in one when it is installed
       var na = (parseInt(st.APPS || "0", 10) || 0) + (st.UID && st.UID !== "none" ? 1 : 0);
       dyn(document.getElementById("lkmApps")).textContent = t("lkm.appsVal", { n: na });
-      if (appLayer === "vb") renderVbAppsState();
+      if (st.APPS_OFF === "1" || st.APPS_OFF === "0") {
+        var was = vbPerApp;
+        vbPerApp = st.APPS_OFF === "0";
+        renderVbSetting();
+        if (was !== vbPerApp && appsLoaded) renderWhitelist();
+      }
       dyn(document.getElementById("lkmStatus")).textContent = lkmStateLabel(st.STATE || "");
       // the load-at-boot flag on its toggle, and what the last boot load did: nobody sees that run's output
       document.getElementById("lkmAutoToggle").checked = st.AUTO === "1";
@@ -4384,26 +4432,7 @@
     });
   }
   document.getElementById("lkmHelp").addEventListener("click", function () { openExternalUrl(helpUrl("RKP-08")); });
-  document.getElementById("layerGrid").addEventListener("click", function (e) {
-    var b = e.target.closest("[data-layer-choice]");
-    if (!b) return;
-    setAppLayer(b.getAttribute("data-layer-choice"));
-  });
-  function setAppLayer(layer) {
-    appLayer = layer === "vb" ? "vb" : "mfr";
-    try { localStorage.setItem("rkpAppLayer", appLayer); } catch (x) {}
-    renderAppsMode();
-    if (appLayer === "vb") loadLkmStatus();
-  }
-  document.getElementById("lkmPickBtn").addEventListener("click", function () {
-    setAppLayer("vb");
-    switchTab("apps");
-  });
-  document.getElementById("vbAppsLkmBtn").addEventListener("click", function () {
-    switchTab("settings");
-    var c = document.getElementById("lkmCard");
-    if (c && c.scrollIntoView) c.scrollIntoView({ behavior: "smooth", block: "start" });
-  });
+  document.getElementById("lkmPickBtn").addEventListener("click", function () { switchTab("apps"); });
   document.getElementById("vbLkmBtn").addEventListener("click", function () {
     switchTab("settings");
     var c = document.getElementById("lkmCard");
@@ -4624,7 +4653,7 @@
 
     perfMark("WebUI script started", now());
     var statusP = timed("status (post-fs-data.sh --status)", loadStatus());
-    Promise.all([statusP, timed("StrongBox check", loadStrongbox()), timed("app list mode", loadListMode()), timed("mode notice", loadModeNotice()), timed("apps warning", loadAppsWarn()), timed("protected apps", loadProtected()), timed("installed version", loadInstalledVersion())])
+    Promise.all([statusP, timed("StrongBox check", loadStrongbox()), timed("app list mode", loadListMode()), timed("mode notice", loadModeNotice()), timed("apps warning", loadAppsWarn()), timed("protected apps", loadProtected()), timed("installed version", loadInstalledVersion()), timed("boot state switch", loadVbPerApp())])
       .then(function () {
         perfMark("everything loaded", now());
         // after the page is up: the update check (only when switched on) and the addon's update prompt
@@ -4640,7 +4669,6 @@
         var c = document.getElementById("lkmCard");
         if (c && c.scrollIntoView) c.scrollIntoView({ block: "start" });
       } else if (hint === "vbapps") {
-        setAppLayer("vb");
         switchTab("apps");
       }
     });

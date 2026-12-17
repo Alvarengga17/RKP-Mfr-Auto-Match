@@ -3,8 +3,8 @@
 //
 // The loader passes them in the "apps" module parameter as
 //     uid:package,uid:package,...
-// built from the apps picked in the WebUI (Apps tab, Boot state) and the uids in
-// /data/system/packages.list. Duck is never in it: the object always covers
+// built from the apps picked in the WebUI (Boot state switch under each app)
+// and the uids in /data/system/packages.list. Duck is never in it: the object always covers
 // Duck through its hardcoded package and duck_uid.
 //
 // Pure C with no kernel API, so tests/rkpvb_apps.test.sh runs the very same

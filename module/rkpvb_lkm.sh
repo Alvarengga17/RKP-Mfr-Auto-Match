@@ -5,8 +5,9 @@
 # This is the whole userspace side of the LKM path. It does three things and
 # nothing else:
 #   1. resolve the uids of the apps to patch: Duck Detector from the hardcoded
-#      package below (always), plus the apps picked in the WebUI (Apps tab, Boot
-#      state), listed one package per line in $VB_APPS;
+#      package below (always), plus the apps picked in the WebUI (the boot state
+#      switch under each app in the Apps tab), listed one package per line in
+#      $VB_APPS - unless that switch is turned off in Settings ($VB_APPS_OFF);
 #   2. compute the runtime VA of i2d_ASN1_OCTET_STRING with the bundled helper
 #      (needs zygote64 to be up, i.e. run this after boot, not at post-fs-data);
 #   3. insmod the object through maxsteeel/lkmloader (insmod fallback), passing
@@ -60,6 +61,8 @@ AUTOFLAG="$ADB_DIR/rkp_mfr_auto.vb_lkm_auto"     # load at every boot (the WebUI
 BOOTSTATE="$ADB_DIR/rkp_mfr_auto.vb_lkm_boot"    # the last boot attempt's result, for the WebUI
 GUARD="$ADB_DIR/rkp_mfr_auto.vb_lkm_guard"       # exists while a boot load is in flight
 VB_APPS="$ADB_DIR/rkp_mfr_auto.vb_apps"          # apps picked for the boot-state patch, one package per line
+VB_APPS_OFF="$ADB_DIR/rkp_mfr_auto.vb_apps_off"  # exists: per-app boot state switched off in Settings (Duck only; the
+                                                 # picks stay in $VB_APPS for when it is switched on again)
 
 detect_kmi() {
   _r=$(uname -r)
@@ -135,8 +138,10 @@ resolve_uid() {
 # The picked apps for the object's apps parameter: uid:package,... for each one that is installed, from
 # packages.list (readable before the first unlock, like Duck's uid). Duck is left out (the object covers it through
 # duck_uid); a line that is not a plain package name is skipped, so nothing else can ride along. At most 32.
+# Nothing while the per-app switch is off in Settings.
 apps_param() {
   _list="${RKPVB_TEST_PKGLIST:-/data/system/packages.list}"
+  [ -f "$VB_APPS_OFF" ] && return 0
   [ -f "$VB_APPS" ] && [ -r "$_list" ] || return 0
   _want=" "
   while read -r _p _rest; do
@@ -308,6 +313,7 @@ cmd_status() {
     echo "RKPVB_SRC=none"
   fi
   if [ -f "$AUTOFLAG" ]; then echo "RKPVB_AUTO=1"; else echo "RKPVB_AUTO=0"; fi
+  if [ -f "$VB_APPS_OFF" ]; then echo "RKPVB_APPS_OFF=1"; else echo "RKPVB_APPS_OFF=0"; fi
   if [ -f "$BOOTSTATE" ]; then
     _b=$(head -n 1 "$BOOTSTATE" 2>/dev/null)
     echo "RKPVB_BOOT=${_b:-none}"

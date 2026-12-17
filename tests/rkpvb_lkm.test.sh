@@ -126,6 +126,24 @@ check "sync writes uid:package pairs, Duck left out" "$(cat "$T/p2/apps")" "1040
 RKPVB_TEST_ADB="$A2" RKPVB_TEST_PKGLIST="$T/pk2.list" RKPVB_TEST_PROC_MODULES="$T/modules" RKPVB_TEST_PARAMS="$T/p2" sh "$SH" sync >/dev/null 2>&1
 check "an emptied list reaches the object too" "$(cat "$T/p2/apps")" ""
 grep -q 'rkp_mfr_auto.vb_apps' module/backup.sh && echo "ok   the picked apps are backed up" || { echo "FAIL backup.sh must keep the vb_apps list"; fail=1; }
+# the per-app switch in Settings turned off: Duck only, the picks are kept for when it is turned on again
+printf '%s\n' "com.bank.app" "org.other" > "$A2/rkp_mfr_auto.vb_apps"; : > "$A2/rkp_mfr_auto.vb_apps_off"
+out=$(RKPVB_TEST_ADB="$A2" RKPVB_TEST_PKGLIST="$T/pk2.list" RKPVB_TEST_PKGDIR="$T/absent" sh "$SH" status 2>&1)
+has "switched off: status says so" "$out" "RKPVB_APPS_OFF=1"
+has "switched off: no picked app counts" "$out" "RKPVB_APPS=0"
+grep -v "^$PKG " "$T/pk2.list" > "$T/pk3.list"   # the picked apps installed, Duck not
+out=$(RKPVB_TEST_ADB="$A2" RKPVB_TEST_PKGLIST="$T/pk3.list" RKPVB_TEST_PKGDIR="$T/absent" sh "$SH" load 2>&1)
+check "switched off, no Duck: the picks do not count -> no-duck" "$out" "RKPVB_STATE=no-duck"
+echo "10400:com.bank.app" > "$T/p2/apps"
+RKPVB_TEST_ADB="$A2" RKPVB_TEST_PKGLIST="$T/pk2.list" RKPVB_TEST_PROC_MODULES="$T/modules" RKPVB_TEST_PARAMS="$T/p2" sh "$SH" sync >/dev/null 2>&1
+check "switched off: sync empties the object's list" "$(cat "$T/p2/apps")" ""
+check "switched off: the picks stay in the file" "$(tr '\n' ' ' < "$A2/rkp_mfr_auto.vb_apps")" "com.bank.app org.other "
+rm -f "$A2/rkp_mfr_auto.vb_apps_off"
+RKPVB_TEST_ADB="$A2" RKPVB_TEST_PKGLIST="$T/pk2.list" RKPVB_TEST_PROC_MODULES="$T/modules" RKPVB_TEST_PARAMS="$T/p2" sh "$SH" sync >/dev/null 2>&1
+check "switched on again: sync hands the picks back" "$(cat "$T/p2/apps")" "10400:com.bank.app,10500:org.other"
+has "switched on: status says so" "$(RKPVB_TEST_ADB="$A2" RKPVB_TEST_PKGLIST="$T/pk2.list" RKPVB_TEST_PKGDIR="$T/absent" sh "$SH" status 2>&1)" "RKPVB_APPS_OFF=0"
+: > "$A2/rkp_mfr_auto.vb_apps"
+grep -q 'rkp_mfr_auto.vb_apps_off' module/uninstall.sh && echo "ok   uninstall removes the switch flag" || { echo "FAIL uninstall.sh must remove vb_apps_off"; fail=1; }
 
 # --- who gets the patch ------------------------------------------------------
 # 1. the loader hardcodes Duck and takes no package argument: picked apps only come from the list file
