@@ -2292,6 +2292,40 @@
     return nextFrame().then(fn).then(function (v) { done(); return v; }, function (e) { done(); throw e; });
   }
 
+  // Slow jobs run in the background: KernelSU's WebUI freezes the page while a root command runs, so a long one (load,
+  // dump, install, save log) would also stop the busy spinner. The job writes its output to files and the page asks for
+  // them every half second with short commands, as the OMK WebUI addon does.
+  var BG_DIR = "/data/adb/rkp_mfr_auto_bg";
+  function shq(v) { return "'" + String(v).replace(/'/g, "'\\''") + "'"; }
+  function ksuExecBg(cmd) {
+    var base = BG_DIR + "/" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    // the folder first, on its own: "a && b && ( ... ) &" would put the mkdir in the background too
+    return ksuExec("if mkdir -p " + shq(BG_DIR) + " && chmod 700 " + shq(BG_DIR) + "; then ( sh -c " + shq(cmd) + " > " +
+      shq(base + ".out") + " 2> " + shq(base + ".err") + "; echo $? > " + shq(base + ".rc") + " ) </dev/null >/dev/null 2>&1 & echo $! > " +
+      shq(base + ".pid") + "; else false; fi").then(function (st) {
+      if (st.errno !== 0) return ksuExec(cmd);     // could not start it in the background: run it the plain way
+      // An answer with neither a code nor RUNNING/GONE (a lost read, a half-written code file) is asked again, for 10 s
+      // at most, instead of ending the wait as failed while the job still runs.
+      var blind = 0;
+      function poll() {
+        return new Promise(function (r) { setTimeout(r, 500); }).then(function () {
+          return ksuExec("B=" + shq(base) + '; if [ -f "$B.rc" ]; then echo "RC=$(cat "$B.rc")"; elif kill -0 "$(cat "$B.pid" 2>/dev/null)" 2>/dev/null; then echo RUNNING; ' +
+            'elif [ -f "$B.rc" ]; then echo "RC=$(cat "$B.rc")"; else echo GONE; fi');
+        }).then(function (r) {
+          var o = String(r.stdout || "");
+          if (/^RUNNING/m.test(o)) { blind = 0; return poll(); }
+          var m = o.match(/^RC=(\d+)/m);
+          if (!m && !/^GONE/m.test(o) && ++blind < 20) return poll();
+          return ksuExec("B=" + shq(base) + '; cat "$B.out" 2>/dev/null; echo "@@BGERR@@"; cat "$B.err" 2>/dev/null; rm -f "$B.out" "$B.err" "$B.rc" "$B.pid"').then(function (res) {
+            var parts = String(res.stdout || "").split(/@@BGERR@@\n?/);
+            return { errno: m ? parseInt(m[1], 10) : 1, stdout: parts[0] || "", stderr: (parts[1] || "") + (/^GONE/m.test(o) ? " (stopped)" : "") };
+          });
+        });
+      }
+      return poll();
+    });
+  }
+
   function ksuExec(cmd) {
     return new Promise(function (resolve) {
       if (typeof window.ksu === "undefined" || typeof window.ksu.exec !== "function") {
@@ -3646,7 +3680,7 @@
       L.push("--- WebUI script errors (last 30) ---");
       L.push(jsErrors.length ? jsErrors.join("\n") : "  none");
       var b64 = btoa(unescape(encodeURIComponent(L.join("\n"))));
-      return ksuExec(runScriptCmd("--save-log '" + b64 + "'"));
+      return ksuExecBg(runScriptCmd("--save-log '" + b64 + "'"));
     }).then(function (res) {
       var m = /SAVE_FILE=(.*)/.exec(String(res.stdout || ""));
       if (m) showToast(t("dev.saved", { file: m[1].trim().replace(/^\/(sdcard|storage\/emulated\/0)\//, "") }), 9000);
@@ -4371,7 +4405,7 @@
   });
   document.getElementById("lkmLoadBtn").addEventListener("click", function () {
     var b = this; b.disabled = true;
-    withBusyEl(document.getElementById("lkmCard"), function () { return ksuExec("sh " + RKPVB_SH + " load"); }).then(function (res) {
+    withBusyEl(document.getElementById("lkmCard"), function () { return ksuExecBg("sh " + RKPVB_SH + " load"); }).then(function (res) {
       var out = (res && res.stdout) || "", ok = out.indexOf("RKPVB_STATE=loaded") === 0 || out.indexOf("loaded-insmod") >= 0;
       showToast(ok ? t("toast.lkmLoaded") : lkmStateLabel((out.match(/^RKPVB_STATE=(.*)$/m) || [])[1] || ""), 0, ok ? "" : "RKP-08");
       b.disabled = false; loadLkmStatus();
@@ -4379,7 +4413,7 @@
   });
   document.getElementById("lkmUnloadBtn").addEventListener("click", function () {
     var b = this; b.disabled = true;
-    withBusyEl(document.getElementById("lkmCard"), function () { return ksuExec("sh " + RKPVB_SH + " unload"); }).then(function () { showToast(t("toast.lkmUnloaded")); b.disabled = false; loadLkmStatus(); });
+    withBusyEl(document.getElementById("lkmCard"), function () { return ksuExecBg("sh " + RKPVB_SH + " unload"); }).then(function () { showToast(t("toast.lkmUnloaded")); b.disabled = false; loadLkmStatus(); });
   });
   // Your own object (docs/custom-lkm.md): dump this kernel's info to Download, install the result from Download.
   function kvOut(out) {
@@ -4389,7 +4423,7 @@
   }
   document.getElementById("lkmDumpBtn").addEventListener("click", function () {
     var b = this; b.disabled = true;
-    withBusyEl(document.getElementById("lkmOwnBox"), function () { return ksuExec("sh " + RKPVB_SH + " dump"); }).then(function (res) {
+    withBusyEl(document.getElementById("lkmOwnBox"), function () { return ksuExecBg("sh " + RKPVB_SH + " dump"); }).then(function (res) {
       var o = kvOut(res.stdout), el = dyn(document.getElementById("lkmDumpResult"));
       b.disabled = false;
       if (!o.DUMP) { showToast(t("lkm.dump.failed"), 0, "RKP-09"); return; }
@@ -4402,7 +4436,7 @@
   });
   document.getElementById("lkmInstallBtn").addEventListener("click", function () {
     var b = this; b.disabled = true;
-    withBusyEl(document.getElementById("lkmOwnBox"), function () { return ksuExec("sh " + RKPVB_SH + " install"); }).then(function (res) {
+    withBusyEl(document.getElementById("lkmOwnBox"), function () { return ksuExecBg("sh " + RKPVB_SH + " install"); }).then(function (res) {
       var o = kvOut(res.stdout), r = o.INSTALL || "copy-failed";
       b.disabled = false;
       var msg = t("lkm.inst." + r, { file: o.INSTALL_FILE || "rkpvb.ko", "for": o.INSTALL_FOR || "?", now: lkmSt.RELEASE || "?" });
