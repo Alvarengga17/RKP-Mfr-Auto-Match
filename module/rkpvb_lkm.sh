@@ -877,18 +877,48 @@ cmd_make() {
   [ -n "$_kmi" ] || { echo "RKPVB_MAKE=pick-kmi"; return 1; }
   echo "RKPVB_MAKE_KMI=$_kmi"
   [ -f "$KODIR/$_kmi.ko" ] || { echo "RKPVB_MAKE=no-ko"; return 1; }
+  _mk="$KODIR/$_kmi.ko"                 # no vermagic found: the plain object, lkmloader fits it at load
   if [ -n "$_vm" ]; then
     run_helper --ko-vermagic "$KODIR/$_kmi.ko" "$MADE_KO" "$_vm" 2>/dev/null | grep -q '^KOV=ok' || { echo "RKPVB_MAKE=write-failed"; return 1; }
-    printf '%s\n' "$_vm" > "$MADE_VM"
-  else
-    rm -f "$MADE_VM" "$MADE_KO"         # no vermagic found: lkmloader fits it at load, as for the plain object
+    _mk=$MADE_KO
   fi
   echo "RKPVB_MAKE_VERMAGIC=$_vm"
-  printf '%s\n' "$_label" > "$MADE_SRC"
-  printf '%s\n' "$_kmi" > "$KMI_PICK"      # the KMI it was made for stays chosen
-  rm -f "$CUSTOM_KO" "$LKMDIR/custom.src"   # it takes the place of an installed object of your own
-  echo "RKPVB_MAKE=ok"
-  cmd_load 0
+  # The made object goes in first, under the boot guard as a Hot load, even with nothing to patch yet. Only once it is
+  # in does it become the object loads use. One that will not go in changes nothing: the files stay as they were, and
+  # an object that was in goes back in (its copy, as a reload does), so "Make & load anyway" keeps the object that
+  # worked when the made one fails. (made.ko itself is not a setting: every load writes it again from made.vermagic.)
+  _was=""; is_loaded && _was=1
+  touch "$GUARD"
+  _anyway=1; _force_ko=$_mk
+  _out=$(cmd_load 0); _st=$(printf '%s\n' "$_out" | sed -n 's/^RKPVB_STATE=//p' | head -n 1)
+  _force_ko=""
+  case "$_st" in
+    loaded|loaded-insmod|would-load)     # would-load: tests, everything up to the insmod
+      printf '%s\n' "$_out"
+      if [ -n "$_vm" ]; then printf '%s\n' "$_vm" > "$MADE_VM"; else rm -f "$MADE_VM" "$MADE_KO"; fi
+      printf '%s\n' "$_label" > "$MADE_SRC"
+      printf '%s\n' "$_kmi" > "$KMI_PICK"      # the KMI it was made for stays chosen
+      rm -f "$CUSTOM_KO" "$LKMDIR/custom.src"   # it takes the place of an installed object of your own
+      _anyway=""
+      if is_loaded; then guard_off_later; else rm -f "$GUARD"; fi
+      echo "RKPVB_MAKE=ok"
+      return 0 ;;
+  esac
+  echo "RKPVB_MAKE_STATE=${_st:-load-failed}"
+  _res=not-loaded
+  if [ -n "$_was" ]; then
+    if is_loaded; then
+      _res=kept-old                     # it stopped before taking the old one out
+    else
+      [ -f "$LOADED_KO" ] && _force_ko=$LOADED_KO
+      if cmd_load 0 >/dev/null 2>&1 && is_loaded; then _res=kept-old; else _res=lost-old; fi
+      _force_ko=""
+    fi
+  fi
+  _anyway=""
+  if is_loaded; then guard_off_later; else rm -f "$GUARD"; fi
+  echo "RKPVB_MAKE=$_res"
+  return 1
 }
 
 # gunzip to stdout with whatever this phone has.

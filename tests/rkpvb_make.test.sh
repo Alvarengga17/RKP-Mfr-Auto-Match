@@ -101,4 +101,54 @@ check "remove drops the made object" "$(run sh "$S" remove)" "RKPVB_REMOVE=ok"
 has "status after remove: built in" "$(REL=$STOCK st)" "RKPVB_SRC=builtin"
 grep -q 'rkp_mfr_auto.vb_lkm_kmi' module/uninstall.sh && echo "ok   uninstall removes the chosen KMI" || { echo "FAIL uninstall.sh must remove vb_lkm_kmi"; fail=1; }
 
+# --- Make & load with an object in ("Make & load anyway"): the made one goes in first, under the boot guard; only then
+# does it replace anything. One that will not go in changes nothing, and the old one goes back in.
+# A stand-in insmod with a fake /proc/modules: an object whose path matches $T/fail will not go in.
+: > "$T/mods"
+cat > "$T/ins" <<SH
+#!/bin/sh
+case "\$1" in
+  insmod) if [ -f "$T/fail" ] && printf '%s' "\$2" | grep -q "\$(cat "$T/fail")"; then exit 1; fi
+          echo "rkpvb 1 0 - Live" > "$T/mods"; echo "\$2" > "$T/in" ;;
+  rmmod)  : > "$T/mods"; rm -f "$T/in" ;;
+esac
+SH
+chmod 755 "$T/ins"
+runi() { env RKPVB_TEST=1 RKPVB_TEST_INSMOD="$T/ins" RKPVB_TEST_PROC_MODULES="$T/mods" RKPVB_GUARD_SECS=0 \
+  RKPVB_TEST_ADB="$ADB" RKPVB_TEST_HELPER="$T/h" RKPVB_TEST_BYNAME="$BN" RKPVB_TEST_SLOT=_a RKPVB_TEST_PKGLIST="${PL:-$T/pl}" \
+  RKPVB_TEST_PKGDIR="$T/none" RKPVB_TEST_VA=0x1000 RKPVB_TEST_RELEASE=$CUSTOM sh "$S" "$@"; }
+L="$ADB/rkp_mfr_auto_lkm"; G="$ADB/rkp_mfr_auto.vb_lkm_guard"
+src() { runi status | sed -n 's/^RKPVB_SRC=//p'; }
+gone() { sleep 1; [ ! -f "$G" ] && echo "ok   $1: no guard left" || { echo "FAIL $1: the boot guard stayed"; fail=1; }; }
+runi setkmi android13-5.10 >/dev/null
+has "an object is in (built in)" "$(runi hotload)" "RKPVB_STATE=loaded"
+echo "mine" > "$L/custom.ko"            # one of your own, to see that a failed make keeps it
+echo "made.ko" > "$T/fail"
+o=$(runi make boot_a)
+check "made one will not go in: the old one stays" "$(printf '%s\n' "$o" | tail -n 1)" "RKPVB_MAKE=kept-old"
+has "and why the made one did not" "$o" "RKPVB_MAKE_STATE=load-failed"
+check "the old one is back in (its copy)" "$(cat "$T/in" 2>/dev/null)" "$L/loaded.ko"
+[ -f "$L/custom.ko" ] && [ ! -f "$L/made.src" ] && [ ! -f "$L/made.vermagic" ] && echo "ok   nothing else changed" || { echo "FAIL a failed make changed the object files"; fail=1; }
+gone "kept-old"
+rm -f "$L/custom.ko"
+echo "rkp_mfr_auto_lkm" > "$T/fail"     # neither the made one nor the old one's copy goes in
+check "neither goes in: the patch is off" "$(runi make boot_a | tail -n 1)" "RKPVB_MAKE=lost-old"
+check "nothing loaded" "$(cat "$T/mods")" ""
+gone "lost-old"
+check "nothing loaded before, made one will not go in" "$(runi make boot_a | tail -n 1)" "RKPVB_MAKE=not-loaded"
+check "status: still built in" "$(src)" "builtin"
+gone "not-loaded"
+rm -f "$T/fail"
+has "an object is in again" "$(runi hotload)" "RKPVB_STATE=loaded"
+o=$(runi make boot_a)
+has "made one goes in" "$o" "RKPVB_MAKE=ok"
+has "loaded" "$o" "RKPVB_STATE=loaded"
+check "the made object is the one in" "$(cat "$T/in")" "$L/made.ko"
+check "status: made" "$(src)" "made"
+gone "ok"
+runi unload >/dev/null
+printf '' > "$T/pl0"
+has "nothing to patch yet: it still goes in" "$(PL=$T/pl0 runi make boot_a)" "RKPVB_MAKE=ok"
+runi unload >/dev/null; runi remove >/dev/null
+
 [ $fail = 0 ] && echo "PASS rkpvb_make" || { echo "SOME FAILED"; exit 1; }

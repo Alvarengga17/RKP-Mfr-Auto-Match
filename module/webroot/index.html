@@ -284,6 +284,11 @@
     .sb-card .sb-ack { display: flex; align-items: center; gap: 10px; margin-top: 12px; font-size: 14px; font-weight: 600; }
     .sb-card .sb-ack input { width: 20px; height: 20px; accent-color: var(--bad); flex: none; }
     .sb-card .sb-dismiss { margin-top: 10px; }
+    /* Make from the boot image: its warning, the tick that unlocks it while an object is loaded, and the part it greys */
+    .lkm-warn { margin-top: 6px; padding: 8px 10px; border: 1px solid var(--warn); border-radius: 10px; background: var(--warn-soft); color: var(--warn); font-size: 12.5px; line-height: 1.45; }
+    .lkm-ack { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 13px; font-weight: 600; cursor: pointer; }
+    .lkm-ack input { width: 18px; height: 18px; accent-color: var(--warn); flex: none; margin: 0; }
+    .lkm-locked { opacity: 0.45; pointer-events: none; user-select: none; }
     .sb-card .btn-chip.danger { border-color: var(--bad); color: var(--bad); }
     .sb-card .btn-chip.danger:disabled { opacity: 0.45; }
 
@@ -1147,10 +1152,19 @@
             </div>
             <div style="margin-top:12px;">
               <div class="setting-title" data-i18n="lkm.make.title">Make from the boot image</div>
-              <div class="setting-desc" data-i18n="lkm.make.desc">Reads the kernel from the partition you pick (for init_boot, its slot's boot), fits its KMI's object to that kernel and loads it.</div>
-              <div class="manual-row">
-                <select id="lkmPartSel" class="sort-select" style="flex:1;min-width:0;" aria-label="Boot image"></select>
-                <button type="button" class="btn-chip primary" id="lkmMakeBtn" data-i18n="lkm.make.btn">Make &amp; load</button>
+              <!-- while an object is loaded (so one works on this kernel) the part below greys out until "Make & load
+                   anyway" is ticked; the tick starts off every time (renderMakeLock) -->
+              <div class="lkm-warn">
+                <span id="lkmMakeWarnIn" style="display:none;" data-i18n="lkm.make.warnLoaded">A working object is loaded already. Making replaces it; if the new one won't load, the old one stays.</span>
+                <span id="lkmMakeWarnOut" data-i18n="lkm.make.warn">Only for a kernel the built-in object won't load on. If the made one won't load, nothing changes.</span>
+              </div>
+              <label class="lkm-ack" id="lkmMakeAnywayRow" style="display:none;"><input type="checkbox" id="lkmMakeAnyway" /><span data-i18n="lkm.make.anyway">Make &amp; load anyway</span></label>
+              <div id="lkmMakeArea" style="margin-top:6px;">
+                <div class="setting-desc" data-i18n="lkm.make.desc">Reads the kernel from the partition you pick (for init_boot, its slot's boot), fits its KMI's object to that kernel and loads it.</div>
+                <div class="manual-row">
+                  <select id="lkmPartSel" class="sort-select" style="flex:1;min-width:0;" aria-label="Boot image"></select>
+                  <button type="button" class="btn-chip primary" id="lkmMakeBtn" data-i18n="lkm.make.btn">Make &amp; load</button>
+                </div>
               </div>
             </div>
           </div>
@@ -1703,6 +1717,9 @@
       "lkm.make.active": "{part} (active slot)",
       "lkm.make.noPart": "No boot partition found",
       "lkm.make.file": "Image file…",
+      "lkm.make.warn": "Only for a kernel the built-in object won't load on. If the made one won't load, nothing changes.",
+      "lkm.make.warnLoaded": "A working object is loaded already. Making replaces it; if the new one won't load, the old one stays.",
+      "lkm.make.anyway": "Make & load anyway",
       "fp.title.ko": "Choose your rkpvb.ko",
       "fp.title.img": "Choose a boot image",
       "fp.close": "Close",
@@ -1730,6 +1747,9 @@
       "fp.use.ko": "Install",
       "fp.use.img": "Make & load",
       "lkm.make.r.ok": "Made from {from} ({kmi}) — kernel patch: {state}",
+      "lkm.make.r.not-loaded": "Made from {from}, but it won't load ({state}): nothing changed",
+      "lkm.make.r.kept-old": "Made from {from}, but it won't load ({state}): the old one stays",
+      "lkm.make.r.lost-old": "Made from {from}, but it won't load ({state}), and the old one didn't go back in: the patch is off",
       "lkm.make.r.pick-kmi": "This kernel's name ({rel}) does not say its KMI: choose it under KMI, then make again",
       "lkm.make.r.other-kernel": "{from} holds {rel}, but the phone runs {now}: pick the active slot",
       "lkm.make.r.no-kernel": "That image holds no kernel (an init_boot): pick boot, or a boot image",
@@ -2197,6 +2217,9 @@
       "lkm.make.active": "{part}（当前槽位）",
       "lkm.make.noPart": "未找到启动分区",
       "lkm.make.file": "镜像文件…",
+      "lkm.make.warn": "仅适用于内置对象无法加载的内核。若制作的对象无法加载，不会有任何更改。",
+      "lkm.make.warnLoaded": "已加载可用的对象。制作会替换它；若新的无法加载，将保留旧的。",
+      "lkm.make.anyway": "仍然制作并加载",
       "fp.title.ko": "选择你的 rkpvb.ko",
       "fp.title.img": "选择启动镜像",
       "fp.close": "关闭",
@@ -2224,6 +2247,9 @@
       "fp.use.ko": "安装",
       "fp.use.img": "制作并加载",
       "lkm.make.r.ok": "已由 {from} 制作（{kmi}）——内核补丁：{state}",
+      "lkm.make.r.not-loaded": "已由 {from} 制作，但无法加载（{state}）：未做任何更改",
+      "lkm.make.r.kept-old": "已由 {from} 制作，但无法加载（{state}）：保留旧的对象",
+      "lkm.make.r.lost-old": "已由 {from} 制作，但无法加载（{state}），旧的对象也未能重新加载：内核补丁已关闭",
       "lkm.make.r.pick-kmi": "此内核的名称（{rel}）中没有 KMI：请在 KMI 中选择后再制作",
       "lkm.make.r.other-kernel": "{from} 中是 {rel}，但手机运行的是 {now}：请选择当前槽位",
       "lkm.make.r.no-kernel": "该镜像中没有内核（init_boot）：请选择 boot 或启动镜像",
@@ -5019,8 +5045,25 @@
     });
     ps.innerHTML = ph + '<option value="file">' + escapeHtml(t("lkm.make.file")) + "</option>";
     if (keep && (keep === "file" || parts.indexOf(keep) >= 0)) ps.value = keep;
-    document.getElementById("lkmMakeBtn").disabled = !kmis.length;
+    lkmKmiCount = kmis.length;
+    renderMakeLock();
   }
+  // Make from the boot image is not needed while an object is loaded (it works on this kernel): that part greys out
+  // until "Make & load anyway" is ticked. The tick starts off, and goes off again after every make.
+  var lkmKmiCount = 0;
+  function renderMakeLock() {
+    var loaded = (lkmSt || {}).STATE === "loaded", tick = document.getElementById("lkmMakeAnyway"), area = document.getElementById("lkmMakeArea");
+    if (!loaded) tick.checked = false;
+    var locked = loaded && !tick.checked;
+    document.getElementById("lkmMakeAnywayRow").style.display = loaded ? "" : "none";
+    document.getElementById("lkmMakeWarnIn").style.display = loaded ? "" : "none";
+    document.getElementById("lkmMakeWarnOut").style.display = loaded ? "none" : "";
+    area.classList.toggle("lkm-locked", locked);
+    area.setAttribute("aria-disabled", locked ? "true" : "false");
+    document.getElementById("lkmPartSel").disabled = locked;
+    document.getElementById("lkmMakeBtn").disabled = locked || !lkmKmiCount;
+  }
+  document.getElementById("lkmMakeAnyway").addEventListener("change", renderMakeLock);
   document.getElementById("lkmKmiSel").addEventListener("change", function () {
     var v = this.value;
     ksuExec("sh " + RKPVB_SH + " setkmi " + (/^android[0-9]+-[0-9]+\.[0-9]+$/.test(v) ? v : "auto")).then(function (res) {
@@ -5030,6 +5073,7 @@
     });
   });
   document.getElementById("lkmMakeBtn").addEventListener("click", function () {
+    if (document.getElementById("lkmMakeArea").classList.contains("lkm-locked")) return;
     var b = this, from = document.getElementById("lkmPartSel").value;
     if (from === "file") { openFilePicker("img", function (path) { makeFrom(path, b); }); return; }
     if (!/^(init_)?boot(_[ab])?$/.test(from)) { showToast(t("lkm.make.r.bad-source")); return; }
@@ -5041,9 +5085,11 @@
     withBusyEl(document.getElementById("lkmOwnBox"), function () { return ksuExecBg("sh " + RKPVB_SH + " make " + shq(from)); }).then(function (res) {
       var o = kvOut(res.stdout), r = o.MAKE || "read-failed";
       if (b) b.disabled = false;
+      document.getElementById("lkmMakeAnyway").checked = false;
       var name = o.MAKE_FROM || from.split("/").pop();
+      // ok: the state of the made object, now in; kept-old / not-loaded / lost-old: why the made one would not go in
       var msg = t("lkm.make.r." + r, { from: name, kmi: o.MAKE_KMI || "?", rel: o.MAKE_RELEASE || "?", now: lkmSt.RELEASE || "?",
-        state: lkmStateLabel(o.STATE || "") });
+        state: lkmStateLabel(r === "ok" ? o.STATE || "" : o.MAKE_STATE || "load-failed") });
       showToast(msg, r === "ok" && /^loaded/.test(o.STATE || "") ? 0 : 7000, r === "ok" && /^loaded/.test(o.STATE || "") ? "" : "RKP-09");
       if (r === "pick-kmi") { var k = document.getElementById("lkmKmiSel"); if (k.focus) k.focus(); }
       loadLkmStatus();
