@@ -45,6 +45,13 @@ has "the value: zygote's objects, the two values, the ranges" "$o" \
   'zp=1654;k=0x707480e8;o=0x71986d00:Google,0x71986d18:Google;a=Xiaomi;b=Google;m=10100-10101:1,10102:0,10103:1,10104:2,10105:0,10106:1,10110:1'
 case "$o" in *10120*) echo "FAIL a uid shared by packages that disagree must stay with Zygisk"; fail=1 ;; *) echo "ok   a uid shared by packages that disagree stays with Zygisk" ;; esac
 case "$o" in *"1000 "*|*":1000"*) echo "FAIL a system uid must not be listed"; fail=1 ;; *) echo "ok   system uids are not listed" ;; esac
+# Android 17: Duck's override is the Zygisk part's; in LKM mode (installed without Zygisk) the object gives Duck the
+# keybox's value instead
+export RKPVB_TEST_SDK=37
+check "Android 17: Duck stays with Zygisk" "$(run mfr | grep -c '^RKPVB_MFR_APP=10104 ')" "0"
+: > "$ADB/rkp_mfr_auto.lkm_mode"
+check "Android 17, LKM mode: the object covers Duck" "$(run mfr | sed -n 's/^RKPVB_MFR_APP=10104 //p')" "2"
+rm -f "$ADB/rkp_mfr_auto.lkm_mode"; unset RKPVB_TEST_SDK
 
 # loaded: written to the object, and the coverage file for the companion
 echo "rkpvb 1 0 - Live" > "$T/mods"; : > "$P/mfr"

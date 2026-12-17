@@ -1,6 +1,6 @@
 #!/system/bin/sh
 
-ui_print "- Installing RKP Manufacturer Auto-Match (Zygisk)"
+ui_print "- Installing RKP Manufacturer Auto-Match (Zygisk, or LKM mode without it)"
 
 set_perm "$MODPATH/post-fs-data.sh" 0 0 0755
 set_perm "$MODPATH/service.sh" 0 0 0755
@@ -41,13 +41,34 @@ fi
 KB_INFO=$(call_script "$MODPATH/post-fs-data.sh" --keybox 2>/dev/null)
 ZYGISK_BACKEND=$(printf '%s\n' "$KB_INFO" | sed -n 's/^ZYGISK_BACKEND=//p' | head -n 1)
 
+LKM_ONLY_FILE="/data/adb/rkp_mfr_auto.lkm_only"
 if [ -z "$ZYGISK_BACKEND" ]; then
   ui_print "! No Zygisk backend detected."
-  ui_print "! Install ReZygisk, Zygisk Next, BreZygisk, NeoZygisk, or enable Magisk Zygisk first."
-  abort "! Zygisk is required for this module."
+  # Without Zygisk the module can still run on its kernel object alone (LKM mode: the green boot state, and Build's
+  # manufacturer per app through the kernel), when that object loads on this phone. rkpvb_lkm.sh probe tries it now,
+  # under the boot guard, and turns on load at every boot when it is in.
+  PROBE=""
+  if [ -f "$MODPATH/rkpvb_lkm.sh" ]; then
+    ui_print "- Trying the kernel patch (LKM) instead..."
+    PROBE=$(call_script "$MODPATH/rkpvb_lkm.sh" probe 2>/dev/null)
+  fi
+  if printf '%s\n' "$PROBE" | grep -q '^RKPVB_PROBE=ok'; then
+    : > "$LKM_ONLY_FILE" && chmod 0644 "$LKM_ONLY_FILE" 2>/dev/null
+    ui_print "- The kernel patch loads on this phone: installing in LKM mode, no Zygisk needed"
+    ui_print "- It runs now, and Load at every boot is on, so it loads again after each reboot"
+    ui_print "- ro.product.manufacturer stays the phone's own; the kernel gives the keybox's to the apps that need it"
+    ui_print "- Needs Zygisk, so not in LKM mode: the Pixel Camera fix and the Android 17 detector override"
+  else
+    WHY=$(printf '%s\n' "$PROBE" | sed -n 's/^RKPVB_PROBE_WHY=//p' | head -n 1)
+    ui_print "! The kernel patch cannot run here either${WHY:+ ($WHY)}."
+    ui_print "! Install ReZygisk, Zygisk Next, BreZygisk, NeoZygisk, or enable Magisk Zygisk first."
+    abort "! This module needs Zygisk, or a kernel its kernel object loads on."
+  fi
+else
+  # Zygisk is here: the usual install, whatever an earlier install without it chose
+  rm -f "$LKM_ONLY_FILE"
+  ui_print "- Zygisk backend detected: $ZYGISK_BACKEND"
 fi
-
-ui_print "- Zygisk backend detected: $ZYGISK_BACKEND"
 
 # Old hardcoded RKP modules set the same props; disable them non-destructively
 # so both modules do not fight over ro.product.manufacturer.

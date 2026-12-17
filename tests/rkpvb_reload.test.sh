@@ -28,7 +28,7 @@ esac
 S
 chmod 755 "$T/ins"
 lkm() { env RKPVB_TEST=1 RKPVB_TEST_INSMOD="$T/ins" RKPVB_TEST_ADB="$ADB" RKPVB_TEST_PARAMS="$P" RKPVB_TEST_PROC_MODULES="$T/mods" \
-  RKPVB_TEST_RELEASE=6.1.176-android14-4-g58865985 RKPVB_TEST_UID=10104 RKPVB_TEST_VA=0x7b63950914 RKPVB_TEST_ZYGOTE=1654 \
+  RKPVB_TEST_RELEASE=6.1.176-android14-4-g58865985 RKPVB_TEST_UID="${DU-10104}" RKPVB_TEST_VA=0x7b63950914 RKPVB_TEST_ZYGOTE=1654 \
   RKPVB_TEST_BOOTID="$T/bootid" RKPVB_GUARD_SECS=0 RKPVB_LIVE_WAIT=1 RKPVB_TEST_PKGLIST="$T/pl" sh "$M/rkpvb_lkm.sh" "$@"; }
 : > "$T/pl"
 G="$ADB/rkp_mfr_auto.vb_lkm_guard"
@@ -95,6 +95,22 @@ has "reload-after: live: the live script reloads" "$(lkm reload-after "$T/staged
 has "unload" "$(lkm unload)" "RKPVB_STATE=unloaded"
 [ ! -f "$ADB/rkp_mfr_auto.vb_lkm_loaded" ] && [ ! -f "$ADB/rkp_mfr_auto_lkm/loaded.ko" ] && echo "ok   unload drops the record and the copy" \
   || { echo "FAIL unload must drop the record and the copy"; fail=1; }
+
+# ---- probe: an install without Zygisk asks whether the object runs here (customize.sh)
+A="$ADB/rkp_mfr_auto.vb_lkm_auto"; rm -f "$A"; : > "$T/mods"
+has "a plain load with nothing to patch still refuses" "$(DU= lkm load)" "RKPVB_STATE=no-duck"
+o=$(DU= lkm probe)
+has "probe: loads even with nothing to patch yet" "$o" "RKPVB_PROBE=ok"
+has "probe: by a hot load" "$o" "RKPVB_PROBE_HOW=hotload"
+[ -f "$A" ] && echo "ok   probe: load at every boot turned on" || { echo "FAIL probe must turn on load at boot"; fail=1; }
+has "probe: already loaded counts" "$(lkm probe)" "RKPVB_PROBE_HOW=loaded"
+lkm unload >/dev/null; rm -f "$A"
+echo "ko" > "$T/fail"
+o=$(lkm probe)
+has "probe: the object will not load: fail" "$o" "RKPVB_PROBE=fail"
+has "probe: says why" "$o" "RKPVB_PROBE_WHY=load-failed"
+[ ! -f "$A" ] && echo "ok   probe that failed: load at boot stays off" || { echo "FAIL a failed probe must not turn on load at boot"; fail=1; }
+rm -f "$T/fail"
 
 # ---- the installer starts it only while the object is in, in its own session, after the hot install
 grep -q 'reload-after "\$MODPATH" "\$LIVE_DIR"' module/customize.sh && echo "ok   installer: reload-after with the staged and live folders" \

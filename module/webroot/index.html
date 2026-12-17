@@ -1809,6 +1809,10 @@
       "banner.activeLkm.title": "Active via LKM ({mfr})",
       "banner.activeLkm.desc": "The kernel object does the work; Zygisk is not required.",
       "banner.activeLkm.descZ": "The kernel object does the work; Zygisk covers the {z} apps it cannot.",
+      "mode.note.lkmOff": "This install runs without Zygisk, on the kernel patch alone, and the kernel patch is not loaded. Hot load it, or reboot: it loads at boot.",
+      "banner.lkmOff.title": "Kernel patch not loaded",
+      "banner.lkmOff.desc": "This install runs without Zygisk, on the kernel patch alone. Hot load it in Settings, or reboot: it loads at boot.",
+      "banner.activeLkm.descNoZ": "The kernel object does the work; {z} apps would need Zygisk, which this phone does not have.",
       "mode.note.notNeeded": "Your keybox and this phone are both {mfr}, so no app needs another manufacturer.",
       "mode.note.kernel": "The kernel object gives {k} apps the keybox's manufacturer as they start.",
       "mode.note.kernelNoZygisk": "{k} apps get it from the kernel object. {z} need Zygisk, which is not running, so they keep the phone's own manufacturer.",
@@ -2301,6 +2305,10 @@
       "banner.activeLkm.title": "已生效：LKM（{mfr}）",
       "banner.activeLkm.desc": "由内核对象完成工作，无需 Zygisk。",
       "banner.activeLkm.descZ": "由内核对象完成工作；它无法覆盖的 {z} 个应用由 Zygisk 处理。",
+      "mode.note.lkmOff": "此安装没有 Zygisk，仅依靠内核补丁运行，而内核补丁未加载。请热加载它，或重启：它会在开机时加载。",
+      "banner.lkmOff.title": "内核补丁未加载",
+      "banner.lkmOff.desc": "此安装没有 Zygisk，仅依靠内核补丁运行。请在设置中热加载它，或重启：它会在开机时加载。",
+      "banner.activeLkm.descNoZ": "由内核对象完成工作；另有 {z} 个应用需要 Zygisk，但这台手机没有。",
       "mode.note.notNeeded": "你的 keybox 和这台手机都是 {mfr}，没有应用需要换制造商。",
       "mode.note.kernel": "内核对象在 {k} 个应用启动时给它们 keybox 的制造商。",
       "mode.note.kernelNoZygisk": "{k} 个应用由内核对象处理。另外 {z} 个需要 Zygisk，但它未运行，这些应用保持手机自己的制造商。",
@@ -3028,7 +3036,7 @@
       renderVb();
       renderVbSetting();
       if (appsLoaded) renderWhitelist();   // the Boot state switches follow what the keybox records
-      modeSt = { known: true, rkp: rkpMfr, real: data.REAL_MFR || "", zygisk: zygiskBackend };
+      modeSt = { known: true, rkp: rkpMfr, real: data.REAL_MFR || "", zygisk: zygiskBackend, lkmOnly: data.LKM_ONLY === "1" };
       renderMode();
       loadLkmStatus();
       var attestNote = document.getElementById("attestNote");
@@ -3059,7 +3067,7 @@
       renderConflicts(data.CONFLICTS || "", data.PROP_MISMATCH || "", rkpMfr);
       renderPropsHealth(data);
 
-      bannerD = { zygisk: zygiskBackend, kbPath: kbPath, isRkp: isRkp, rkpMfr: rkpMfr, warnings: data.WARNINGS };
+      bannerD = { zygisk: zygiskBackend, kbPath: kbPath, isRkp: isRkp, rkpMfr: rkpMfr, warnings: data.WARNINGS, lkmOnly: data.LKM_ONLY === "1" };
       renderMode();
     });
   }
@@ -4646,7 +4654,9 @@
   function renderMode() {
     if (!modeSt.known) return;
     var mi = modeInfo(), cls = "info", msg = "", btn = false;
-    if (mi.lkm) {
+    if (modeSt.lkmOnly && !mi.lkm) {
+      cls = "warn"; msg = t("mode.note.lkmOff"); btn = true;
+    } else if (mi.lkm) {
       cls = "ok";
       if (mi.notNeeded) msg = t("mode.note.lkmAll", { mfr: modeSt.rkp });
       else if (mi.test) msg = t("mode.note.test");
@@ -4665,7 +4675,7 @@
       else if (mi.why === "old-object") { msg = t("mode.why.oldObject"); btn = true; }
       else msg = t("mode.why.other", { why: mi.why || "?" });
     }
-    document.getElementById("modeVal").innerHTML = '<span class="pill ' + cls + '">' + escapeHtml(t(mi.lkm ? "mode.lkm" : "mode.zygisk")) + "</span>";
+    document.getElementById("modeVal").innerHTML = '<span class="pill ' + cls + '">' + escapeHtml(t(mi.lkm || modeSt.lkmOnly ? "mode.lkm" : "mode.zygisk")) + "</span>";
     document.getElementById("modeNoteText").textContent = msg;
     document.getElementById("modeNote").style.display = msg ? "" : "none";
     document.getElementById("modeBtnRow").style.display = btn ? "" : "none";
@@ -4682,7 +4692,10 @@
     var d = bannerD;
     if (!d) return;
     var kbTypeEl = document.getElementById("kbType");
-    if (!d.zygisk && mi.zygNeeded) {
+    if (!d.zygisk && d.lkmOnly && !mi.lkm) {
+      kbTypeEl.innerHTML = d.isRkp ? '<span class="pill ok">RKP</span>' : '<span class="pill info">-</span>';
+      setBanner("warn", t("banner.lkmOff.title"), t("banner.lkmOff.desc"), "RKP-08");
+    } else if (!d.zygisk && mi.zygNeeded && !d.lkmOnly) {
       kbTypeEl.innerHTML = d.isRkp ? '<span class="pill ok">RKP</span>' : '<span class="pill info">-</span>';
       setBanner("warn", t("banner.zygiskMissing.title"), t("banner.zygiskMissing.desc"), "RKP-02");
     } else if (!d.kbPath) {
@@ -4701,7 +4714,7 @@
     } else if (mi.lkm) {
       kbTypeEl.innerHTML = '<span class="pill ok">RKP</span>';
       setBanner("ok", t("banner.activeLkm.title", { mfr: d.rkpMfr }), mi.z > 0 && !mi.notNeeded && !mi.test
-        ? t("banner.activeLkm.descZ", { z: mi.z }) : t("banner.activeLkm.desc"));
+        ? t(d.zygisk ? "banner.activeLkm.descZ" : "banner.activeLkm.descNoZ", { z: mi.z }) : t("banner.activeLkm.desc"));
     } else {
       kbTypeEl.innerHTML = '<span class="pill ok">RKP</span>';
       setBanner("ok", t("banner.active.title", { zygisk: d.zygisk, mfr: d.rkpMfr }), t("banner.active.desc"));

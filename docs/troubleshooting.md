@@ -39,6 +39,8 @@ Still stuck? Turn on the debug log (Settings > Debug Logging), reboot, do what w
 ### RKP-02
 **No Zygisk backend found.** The per-app part of this module (stock manufacturer for Pixel Camera and the apps in your list) needs Zygisk. Install one of ReZygisk, Zygisk Next, BreZygisk or NeoZygisk, or turn on Zygisk in Magisk, then reboot. The global manufacturer props still work without it. See [How it works](how-it-works.md).
 
+**LKM mode (no Zygisk at all).** The module also installs without Zygisk when its kernel object loads on the phone: the installer tries it (a hot load) and installs in LKM mode only if it went in, with **Load at every boot** on. The kernel object is then the whole module: the green boot state, and Build's manufacturer per app (the keybox's for detectors and Google's apps). `ro.product.manufacturer` is not changed for the whole phone, as nothing could give the other apps their own back. Not in LKM mode: the Pixel Camera fix and the Android 17 override for detectors, which need Zygisk. Home shows **Mode: LKM**; if the kernel object is ever not loaded, it says so (RKP-08). Installing a Zygisk later turns the usual way back on.
+
 ### RKP-03
 **The keystore module is disabled.** A keystore module (Oh My Keymint, TrickyStore, TEESimulator...) is installed but switched off in your root manager, so the module does not use its keybox and waits. Switch it on, reboot, then open this page again. See [Keystore modules](keystore.md).
 

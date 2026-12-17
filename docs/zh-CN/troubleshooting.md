@@ -39,6 +39,8 @@ WebUI 中的每个错误都有一个代码。错误提示会在末尾显示它�
 ### RKP-02
 **未找到 Zygisk 后端。** 本模块按应用生效的部分（为 Pixel 相机和列表中的应用恢复原始厂商）需要 Zygisk。请安装 ReZygisk、Zygisk Next、BreZygisk 或 NeoZygisk 之一，或在 Magisk 中开启 Zygisk，然后重启。全局厂商属性没有 Zygisk 也能生效。参见 [工作原理](how-it-works.md)。
 
+**LKM 模式（完全没有 Zygisk）。** 当模块的内核对象能在手机上加载时，没有 Zygisk 也能安装：安装程序会尝试（一次热加载），只有加载成功才以 LKM 模式安装，并开启 **每次开机加载**。此时内核对象就是整个模块：绿色启动状态，以及按应用的 Build 制造商（检测器和 Google 应用得到 keybox 的值）。`ro.product.manufacturer` 不会对整台手机修改，因为没有任何部分能把其他应用的原值还回去。LKM 模式不包括：Pixel 相机修复和针对检测器的 Android 17 覆盖，这两项需要 Zygisk。主页显示 **模式：LKM**；如果内核对象未加载，也会提示（RKP-08）。之后安装 Zygisk 即恢复常规方式。
+
 ### RKP-03
 **密钥库模块已禁用。** 已安装密钥库模块（Oh My Keymint、TrickyStore、TEESimulator 等），但在 root 管理器中被关闭，因此本模块不会使用它的密钥库并等待。请启用它，重启，然后重新打开此页面。参见 [密钥库模块](keystore.md)。
 

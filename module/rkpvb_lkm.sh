@@ -28,6 +28,8 @@
 #                       retries, records the result, bootloop guard - see cmd_boot
 #   unload              rmmod the object
 #   hotload [debug]     load under the boot guard (the WebUI's Hot load button)
+#   probe               can the object run here (customize.sh, no Zygisk): loaded, or hot loaded now; turns on load at
+#                       every boot when it is in
 #   reload              after an update while loaded: keep the same object, or swap in the changed one (and put the old
 #                       one back if that fails); the installer runs it through "reload-after <staged> <live>"
 #   status              RKPVB_* lines: KMI, ko, loaded, rewrites since load, uid, picked apps, load at boot and
@@ -315,7 +317,10 @@ mfr_conf() {
   # z the Zygisk part
   _black=1; [ "$(head -n 1 "$ADB_DIR/rkp_mfr_auto.mode" 2>/dev/null)" = white ] && _black=0
   _sg=0; grep -q '^STOCK_GLOBAL_MFR=1' "$ADB_DIR/rkp_mfr_auto.conf" 2>/dev/null && _sg=1
-  _sdk=$(prop ro.build.version.sdk); case "$_sdk" in ''|*[!0-9]*) _sdk=0 ;; esac
+  _sdk=${RKPVB_TEST_SDK:-$(prop ro.build.version.sdk)}; case "$_sdk" in ''|*[!0-9]*) _sdk=0 ;; esac
+  # LKM mode (installed without Zygisk, post-fs-data.sh): the Android 17 override for Duck needs the Zygisk part, so
+  # Duck's Build fields come from the object there too
+  _zsdk=37; [ -f "$ADB_DIR/rkp_mfr_auto.lkm_mode" ] && _zsdk=999
   _excl=" $(mfr_list "$ADB_DIR/rkp_mfr_auto.exclude")"; _cam=" $(mfr_list "$ADB_DIR/rkp_mfr_auto.cam_auto")"
   _prot="$PROT_PKGS$(mfr_list "$ADB_DIR/rkp_mfr_auto.protected") "
   _list="${RKPVB_TEST_PKGLIST:-/data/system/packages.list}"
@@ -332,11 +337,11 @@ mfr_conf() {
     [ "$_de" = 1 ] && _wl=0
     if [ "$_sg" = 1 ]; then
       if [ "$_ca" = 0 ] && [ "$_wl" = 0 ]; then
-        if [ "$_de" = 1 ] && [ "$_sdk" -ge 37 ]; then _i=z; else _i=2; fi
+        if [ "$_de" = 1 ] && [ "$_sdk" -ge "$_zsdk" ]; then _i=z; else _i=2; fi
       else _i=0; fi
     elif [ "$_ca" = 1 ]; then _i=z
     elif [ "$_wl" = 1 ]; then _i=1
-    elif [ "$_de" = 1 ]; then if [ "$_sdk" -ge 37 ]; then _i=z; else _i=2; fi
+    elif [ "$_de" = 1 ]; then if [ "$_sdk" -ge "$_zsdk" ]; then _i=z; else _i=2; fi
     else _i=0; fi
     [ "$_i" = 1 ] && [ "$_fitR" = 0 ] && _i=z
     [ "$_i" = 2 ] && [ "$_fitK" = 0 ] && _i=z
@@ -507,7 +512,7 @@ cmd_load() {
   _apps=$(apps_param)
   # nothing to patch: Duck is not installed, no picked app is, and Build's manufacturer needs nothing either
   _mp=""
-  if [ -z "$_uid" ] && [ -z "$_apps" ]; then
+  if [ -z "$_anyway" ] && [ -z "$_uid" ] && [ -z "$_apps" ]; then
     _z=$(pidof zygote64 2>/dev/null); _z=${RKPVB_TEST_ZYGOTE:-${_z%% *}}
     if [ -n "$_z" ] && mfr_conf "$_z" >/dev/null; then _mp=1; else echo "RKPVB_STATE=no-duck"; return 1; fi
   fi
@@ -631,6 +636,26 @@ cmd_hotload() {
   printf '%s\n' "$_out"
   if [ "$_rc" = 0 ] && is_loaded; then guard_off_later; else rm -f "$GUARD"; fi
   return "$_rc"
+}
+
+# probe: can the kernel patch run on this phone? customize.sh asks when there is no Zygisk: the module then installs in
+# LKM mode, with the object as its engine. Loaded already counts; else it is hot loaded under the boot guard, even with
+# nothing to patch yet (Duck may be installed later). When it is in, load at every boot is turned on: with no Zygisk the
+# object is the module's only working part, and a load just worked, which is the rule for turning that on.
+cmd_probe() {
+  if is_loaded; then
+    echo "RKPVB_PROBE=ok"; echo "RKPVB_PROBE_HOW=loaded"
+  else
+    _anyway=1
+    _st=$(cmd_hotload 0 | sed -n 's/^RKPVB_STATE=//p' | head -n 1)
+    _anyway=""
+    case "$_st" in
+      loaded|loaded-insmod) echo "RKPVB_PROBE=ok"; echo "RKPVB_PROBE_HOW=hotload" ;;
+      *) echo "RKPVB_PROBE=fail"; echo "RKPVB_PROBE_WHY=${_st:-load-failed}"; return 1 ;;
+    esac
+  fi
+  touch "$AUTOFLAG"; rm -f "$BOOTSTATE"
+  echo "RKPVB_PROBE_AUTO=1"
 }
 
 # reload: an update put new files in place while the object is loaded (the installer runs this through reload-after,
@@ -961,6 +986,7 @@ case "$1" in
   load)   cmd_load "$2" ;;
   hotload) cmd_hotload "$2" ;;
   reload)  cmd_reload ;;
+  probe)   cmd_probe ;;
   reload-after) cmd_reload_after "$2" "$3" ;;
   boot)   cmd_boot ;;
   unload) cmd_unload ;;
@@ -980,6 +1006,6 @@ case "$1" in
                { print "RKPVB_MFR_APP=" $0 }'; fi ;;
   keep)    cmd_keep ;;
   keep-start) keep_start; echo "RKPVB_KEEP=started" ;;   # the WebUI, when an update left the keeper stopped
-  *) echo "usage: rkpvb_lkm.sh kmi|va|load [debug]|boot|unload|status|sync|dump|install [file]|remove|kmis|setkmi <kmi|auto>|parts|make <part|file>|mfr|mfr-test <pkg> <value>|keep|hotload|reload|reload-after <staged> <live>" >&2; exit 2 ;;
+  *) echo "usage: rkpvb_lkm.sh kmi|va|load [debug]|boot|unload|status|sync|dump|install [file]|remove|kmis|setkmi <kmi|auto>|parts|make <part|file>|mfr|mfr-test <pkg> <value>|keep|hotload|reload|reload-after <staged> <live>|probe" >&2; exit 2 ;;
 esac
 exit 0

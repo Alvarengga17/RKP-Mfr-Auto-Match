@@ -35,6 +35,8 @@ rm -f /data/adb/rkp_mfr_auto.conf \
       /data/adb/rkp_mfr_auto.vb_lkm_guard \
       /data/adb/rkp_mfr_auto.vb_lkm_loaded \
       /data/adb/rkp_mfr_auto.vb_lkm_reload \
+      /data/adb/rkp_mfr_auto.lkm_only \
+      /data/adb/rkp_mfr_auto.lkm_mode \
       /data/adb/rkp_mfr_auto.vb_apps \
       /data/adb/rkp_mfr_auto.vb_apps_off \
       /data/adb/rkp_mfr_auto.vb_lkm_kmi \
