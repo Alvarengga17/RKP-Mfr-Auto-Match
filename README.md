@@ -14,7 +14,7 @@
 
 Simple KSU / APatch / Magisk module to auto-match manufacturer props with your active RKP keybox.
 
-Instead of hardcoding `nubia` (or whatever OEM the public RKP kb is from), this reads `map[3]` straight from the keybox that your keystore module actually uses at boot, and applies it via `resetprop`. The per-app part (Pixel Camera, your app list, detector apps) runs in Zygisk, or in the module's own kernel object where it loads on your kernel (LKM mode, no Zygisk needed). It keeps working when you switch to a different public RKP keybox later.
+At boot it reads `map[3]` straight from the keybox that your keystore module actually uses, and applies it via `resetprop`. The per-app part (Pixel Camera, your app list, detector apps) runs in Zygisk, or in the module's own kernel object where it loads on your kernel (LKM mode, no Zygisk needed). It keeps working when you switch to a different public RKP keybox later.
 
 <table align="center">
   <tr>
