@@ -27,6 +27,9 @@
 #   boot                load at boot (service.sh, only when the user turned it on):
 #                       retries, records the result, bootloop guard - see cmd_boot
 #   unload              rmmod the object
+#   hotload [debug]     load under the boot guard (the WebUI's Hot load button)
+#   reload              after an update while loaded: keep the same object, or swap in the changed one (and put the old
+#                       one back if that fails); the installer runs it through "reload-after <staged> <live>"
 #   status              RKPVB_* lines: KMI, ko, loaded, rewrites since load, uid, picked apps, load at boot and
 #                       its last result
 #   sync                give the loaded object the current app list (live, no reload); nothing when not loaded
@@ -124,6 +127,11 @@ KMI_PICK="$ADB_DIR/rkp_mfr_auto.vb_lkm_kmi"
 MADE_SRC="$LKMDIR/made.src"
 MADE_VM="$LKMDIR/made.vermagic"
 MADE_KO="$LKMDIR/made.ko"
+# What a load put in ("<cksum-size> <path>"; reload compares it with what would load now), a copy of that object (a
+# reload whose new object will not load puts it back), and what the last update's reload did ("<boot id> <result>").
+LOADED="$ADB_DIR/rkp_mfr_auto.vb_lkm_loaded"
+LOADED_KO="$LKMDIR/loaded.ko"
+RELOADSTATE="$ADB_DIR/rkp_mfr_auto.vb_lkm_reload"
 DL_DIR="${RKPVB_TEST_DL:-/sdcard/Download}"
 DUMP_NAME="rkpvb-kernel-info.txt"
 
@@ -146,6 +154,14 @@ ko_release() { _v=$(ko_get "$1" VERMAGIC); printf '%s' "${_v%% *}"; }
 PROC_MODULES="${RKPVB_TEST_PROC_MODULES:-/proc/modules}"
 PARAMS="${RKPVB_TEST_PARAMS:-/sys/module/$MODNAME/parameters}"
 is_loaded() { grep -q "^$MODNAME " "$PROC_MODULES" 2>/dev/null; }
+ko_sum() { cksum < "$1" 2>/dev/null | awk '{ print $1 "-" $2 }'; }
+boot_id() { cat "${RKPVB_TEST_BOOTID:-/proc/sys/kernel/random/boot_id}" 2>/dev/null; }
+# tests load and unload through a stand-in (RKPVB_TEST_INSMOD), never the real kernel
+do_rmmod() { if [ -n "$RKPVB_TEST_INSMOD" ]; then "$RKPVB_TEST_INSMOD" rmmod; else rmmod "$MODNAME" 2>/dev/null; fi; }
+# A load that could take the phone down runs under $GUARD: it exists from just before the load until
+# $RKPVB_GUARD_SECS (15) after it worked, so a boot that finds it knows the last load went down with the phone and does
+# not load at boot again (cmd_boot). One bad object then costs one crash, never a bootloop.
+guard_off_later() { ( sleep "${RKPVB_GUARD_SECS:-15}"; rm -f "$GUARD" ) </dev/null >/dev/null 2>&1 & }
 
 # Duck's uid. Empty if Duck is not installed.
 # /data/system/packages.list and the device-encrypted /data/user_de/0/<pkg> can be
@@ -216,6 +232,7 @@ resolve_va() {
 # state that stops the load and returns 1. Yours must still be built for the running kernel: after a kernel or ROM
 # update it is not loaded until rebuilt, since a stale struct layout could crash the phone.
 pick_ko() {
+  if [ -n "$_force_ko" ]; then _ko=$_force_ko; return 0; fi     # reload: the copy of the object that was in
   if [ -f "$CUSTOM_KO" ]; then
     _ko="$CUSTOM_KO"
     if [ "$(ko_release "$_ko")" != "$(kernel_release)" ]; then echo "RKPVB_STATE=custom-mismatch"; return 1; fi
@@ -484,7 +501,7 @@ cmd_mfr_test() {
 
 cmd_load() {
   _dbg=${1:-0}
-  if [ -n "$RKPVB_TEST" ]; then echo "RKPVB_STATE=test-skip"; return 0; fi
+  if [ -n "$RKPVB_TEST" ] && [ -z "$RKPVB_TEST_INSMOD" ]; then echo "RKPVB_STATE=test-skip"; return 0; fi
 
   _uid=$(resolve_uid)
   _apps=$(apps_param)
@@ -503,8 +520,8 @@ cmd_load() {
   if [ -n "$RKPVB_TEST_DRYLOAD" ]; then echo "RKPVB_STATE=would-load"; echo "RKPVB_KO=$_ko"; return 0; fi
 
   [ -f "$LOADER" ] && chmod 0755 "$LOADER" 2>/dev/null
-  # reload with fresh params if already in
-  is_loaded && rmmod "$MODNAME" 2>/dev/null
+  # reload with fresh params if already in; for the moment it is out, Zygisk takes Build's manufacturer back
+  if is_loaded; then rm -f "$MFR_KMAP"; do_rmmod; fi
 
   _args="bp_addr=$_va duck_uid=${_uid:--1} debug=$_dbg${_mp:+ mfr_pending=1}"
   # lkmloader passes at most ~1000 bytes of parameters: a long list loads with the entries that fit, and the whole
@@ -512,7 +529,9 @@ cmd_load() {
   _first=$_apps
   while [ "${#_first}" -gt 900 ]; do _first=${_first%,*}; done
   [ -n "$_first" ] && _args="$_args apps=$_first"
-  if [ -x "$LOADER" ] && "$LOADER" "$_ko" $_args >/dev/null 2>&1 && is_loaded; then
+  if [ -n "$RKPVB_TEST_INSMOD" ]; then
+    if "$RKPVB_TEST_INSMOD" insmod "$_ko" $_args && is_loaded; then echo "RKPVB_STATE=loaded"; else echo "RKPVB_STATE=load-failed"; return 1; fi
+  elif [ -x "$LOADER" ] && "$LOADER" "$_ko" $_args >/dev/null 2>&1 && is_loaded; then
     echo "RKPVB_STATE=loaded"
   elif insmod "$_ko" $_args 2>/dev/null && is_loaded; then
     echo "RKPVB_STATE=loaded-insmod"
@@ -521,6 +540,10 @@ cmd_load() {
     return 1
   fi
   [ "$_first" != "$_apps" ] && printf '%s\n' "$_apps" > "$PARAMS/apps" 2>/dev/null
+  # what went in, and a copy of it for a reload to fall back on
+  mkdir -p "$LKMDIR" 2>/dev/null
+  echo "$(ko_sum "$_ko") $_ko" > "$LOADED"
+  [ "$_ko" = "$LOADED_KO" ] || cp -f "$_ko" "$LOADED_KO" 2>/dev/null
   echo "RKPVB_UID=${_uid:-none}"
   echo "RKPVB_VA=$_va"
   mfr_sync
@@ -592,12 +615,70 @@ cmd_boot() {
 }
 
 cmd_unload() {
-  if [ -n "$RKPVB_TEST" ]; then echo "RKPVB_STATE=test-skip"; return 0; fi
+  if [ -n "$RKPVB_TEST" ] && [ -z "$RKPVB_TEST_INSMOD" ]; then echo "RKPVB_STATE=test-skip"; return 0; fi
   rm -f "$MFR_KMAP" "$MFR_HOLD"           # the Zygisk part takes Build's manufacturer back first
   keep_stop
-  rmmod "$MODNAME" 2>/dev/null
+  do_rmmod
   if is_loaded; then echo "RKPVB_STATE=still-loaded"; return 1; fi
+  rm -f "$LOADED" "$LOADED_KO"
   echo "RKPVB_STATE=unloaded"
+}
+
+# hotload: the WebUI's Hot load. A load under the boot guard (see guard_off_later).
+cmd_hotload() {
+  touch "$GUARD"
+  _out=$(cmd_load "${1:-0}"); _rc=$?
+  printf '%s\n' "$_out"
+  if [ "$_rc" = 0 ] && is_loaded; then guard_off_later; else rm -f "$GUARD"; fi
+  return "$_rc"
+}
+
+# reload: an update put new files in place while the object is loaded (the installer runs this through reload-after,
+# once the new files are live), so nobody has to unload and load by hand:
+#   same      the update's object is the one that is in: it stays, gets the settings again (sync), and the keeper
+#             restarts on the new script
+#   reloaded  a changed object replaced it, under the boot guard
+#   kept-old  the new one would not load: the one that was in stays, or its copy went back in
+#   failed    neither went in: the patch is off (the WebUI shows Hot load again)
+cmd_reload() {
+  if ! is_loaded; then echo "RKPVB_RELOAD=not-loaded"; return 0; fi
+  _force_ko=""; _new=""
+  pick_ko >/dev/null 2>&1 && _new=$(ko_sum "$_ko")
+  _old=$(cut -d' ' -f1 "$LOADED" 2>/dev/null)
+  if [ -n "$_new" ] && [ "$_new" = "$_old" ]; then
+    cmd_sync >/dev/null 2>&1
+    _res=same
+  elif [ -z "$_new" ]; then
+    _res=kept-old                              # this kernel can load none of the update's objects: keep the one in
+  else
+    touch "$GUARD"
+    if cmd_load 0 >/dev/null 2>&1 && is_loaded; then
+      _res=reloaded
+    elif is_loaded; then
+      _res=kept-old                            # it stopped before taking the old one out
+    elif [ -f "$LOADED_KO" ] && { _force_ko=$LOADED_KO; cmd_load 0 >/dev/null 2>&1; } && is_loaded; then
+      _res=kept-old                            # the copy of the old one went back in
+    else
+      _res=failed
+    fi
+    _force_ko=""
+    if is_loaded; then guard_off_later; else rm -f "$GUARD"; fi
+  fi
+  if is_loaded; then keep_stop; keep_start; fi  # the keeper runs the new script from now on
+  printf '%s %s\n' "$(boot_id)" "$_res" > "$RELOADSTATE"
+  echo "RKPVB_RELOAD=$_res"
+}
+
+# reload-after <staged dir> <live dir>: the installer's part that runs on after it. KernelSU moves the staged files
+# over the live ones once the install script ends (an older manager: the script copied them and removes the staged
+# folder itself); this waits for that, up to 2 minutes, then runs the live script's reload.
+cmd_reload_after() {
+  _i=0
+  while [ -d "$1" ] && [ "$1" != "$2" ] && [ "$_i" -lt "${RKPVB_LIVE_WAIT:-120}" ]; do sleep 1; _i=$((_i + 1)); done
+  if [ -d "$1" ] && [ "$1" != "$2" ]; then
+    printf '%s %s\n' "$(boot_id)" not-live > "$RELOADSTATE"; echo "RKPVB_RELOAD=not-live"; return 0
+  fi
+  sh "$2/rkpvb_lkm.sh" reload
 }
 
 cmd_status() {
@@ -650,6 +731,10 @@ cmd_status() {
   echo "RKPVB_MFR_KAPPS=${_mn:-0}"
   echo "RKPVB_MFR_ZAPPS=${_mz:-0}"
   if keep_running; then echo "RKPVB_KEEP=running"; else echo "RKPVB_KEEP=stopped"; fi
+  if [ -f "$RELOADSTATE" ]; then
+    read -r _rb _rr < "$RELOADSTATE"
+    [ -n "$_rr" ] && [ "$_rb" = "$(boot_id)" ] && echo "RKPVB_RELOAD=$_rr"
+  fi
   if [ -f "$BOOTSTATE" ]; then
     _b=$(head -n 1 "$BOOTSTATE" 2>/dev/null)
     echo "RKPVB_BOOT=${_b:-none}"
@@ -874,6 +959,9 @@ case "$1" in
   kmi)    detect_kmi ;;
   va)     resolve_va ;;
   load)   cmd_load "$2" ;;
+  hotload) cmd_hotload "$2" ;;
+  reload)  cmd_reload ;;
+  reload-after) cmd_reload_after "$2" "$3" ;;
   boot)   cmd_boot ;;
   unload) cmd_unload ;;
   status) cmd_status ;;
@@ -892,6 +980,6 @@ case "$1" in
                { print "RKPVB_MFR_APP=" $0 }'; fi ;;
   keep)    cmd_keep ;;
   keep-start) keep_start; echo "RKPVB_KEEP=started" ;;   # the WebUI, when an update left the keeper stopped
-  *) echo "usage: rkpvb_lkm.sh kmi|va|load [debug]|boot|unload|status|sync|dump|install [file]|remove|kmis|setkmi <kmi|auto>|parts|make <part|file>|mfr|mfr-test <pkg> <value>|keep" >&2; exit 2 ;;
+  *) echo "usage: rkpvb_lkm.sh kmi|va|load [debug]|boot|unload|status|sync|dump|install [file]|remove|kmis|setkmi <kmi|auto>|parts|make <part|file>|mfr|mfr-test <pkg> <value>|keep|hotload|reload|reload-after <staged> <live>" >&2; exit 2 ;;
 esac
 exit 0

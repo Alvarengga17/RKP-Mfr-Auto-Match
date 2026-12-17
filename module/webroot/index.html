@@ -1100,13 +1100,18 @@
           <span class="kv-key" data-i18n="lkm.boot">At last boot</span>
           <span class="kv-val" id="lkmBoot">-</span>
         </div>
+        <!-- what a module update did with the loaded object (rkpvb_lkm.sh reload, run by the installer), this boot only -->
+        <div class="kv-row" id="lkmReloadRow" style="display:none;">
+          <span class="kv-key" data-i18n="lkm.reload">After the update</span>
+          <span class="kv-val" id="lkmReload">-</span>
+        </div>
         <div class="kv-row">
           <span class="kv-key" data-i18n="lkm.apps">Apps</span>
           <span class="kv-val"><span id="lkmApps">-</span> <button type="button" class="btn-chip" id="lkmPickBtn" style="margin-left:6px;" data-i18n="lkm.pick">Pick apps</button></span>
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:8px;margin:10px 0;">
-          <button type="button" class="btn-chip primary" id="lkmLoadBtn" data-i18n="lkm.load">Load now</button>
-          <button type="button" class="btn-chip" id="lkmUnloadBtn" data-i18n="lkm.unload">Unload</button>
+          <!-- one button: Hot load while the object is out, Hot unload while it is in (renderLkmToggle) -->
+          <button type="button" class="btn-chip primary" id="lkmToggleBtn" data-act="load" disabled data-i18n="lkm.hotLoad">Hot load</button>
           <button type="button" id="lkmHelp" class="status-help"></button>
         </div>
         <div class="setting-row">
@@ -1405,6 +1410,7 @@
   var KMFR_SYNC = " && { sh " + "/data/adb/modules/rkp_mfr_auto/rkpvb_lkm.sh" + " sync >/dev/null 2>&1; true; }";       // boot-state LKM loader (Duck + picked apps)
   var VB_AUTO_PATH = "/data/adb/rkp_mfr_auto.vb_lkm_auto";            // opt-in auto-load at boot
   var VB_BOOT_PATH = "/data/adb/rkp_mfr_auto.vb_lkm_boot";            // result of the last boot load
+  var VB_GUARD_PATH = "/data/adb/rkp_mfr_auto.vb_lkm_guard";          // a load in flight (boot guard)
   var CONF_PATH = "/data/adb/rkp_mfr_auto.conf";
   var DEV_FLAG = "/data/adb/rkp_mfr_auto.dev";   // the developer option: until=<epoch seconds> or until=forever
   var EXCLUDE_PATH = "/data/adb/rkp_mfr_auto.exclude";
@@ -1742,10 +1748,19 @@
       "lkm.make.r.bad-source": "Pick a boot partition",
       "lkm.st.customMismatch": "your object was built for another kernel: rebuild it from a new dump",
       "lkm.status": "Kernel patch",
-      "lkm.load": "Load now",
-      "lkm.unload": "Unload",
+      "lkm.hotLoad": "Hot load",
+      "lkm.hotUnload": "Hot unload",
+      "lkm.loading": "Loading…",
+      "lkm.unloading": "Unloading…",
+      "lkm.st.stillLoaded": "still loaded: unloading did not work",
+      "lkm.reload": "After the update",
+      "lkm.rl.same": "kept in: the update did not change the object",
+      "lkm.rl.reloaded": "the update's object went in, no reboot",
+      "lkm.rl.keptOld": "the update's object did not load: the previous one stays in",
+      "lkm.rl.failed": "the update's object did not load, and the patch is off: tap Hot load",
+      "lkm.rl.notLive": "the update's files did not go live: reboot to finish it",
       "lkm.auto": "Load at every boot",
-      "lkm.autoDesc": "Off by default. Turn on only after a manual Load has worked. If a boot ever dies while loading the object, the next boot skips it and turns this off, so it cannot bootloop the phone.",
+      "lkm.autoDesc": "Off by default. Turn on only after a Hot load has worked. If a boot ever dies while loading the object, the next boot skips it and turns this off, so it cannot bootloop the phone.",
       "lkm.boot": "At last boot",
       "lkm.manage": "Kernel patch settings",
       "lkm.notNeeded": "Your keybox's RKP certificate records green, or no boot state: there is nothing to warn about, so this is not needed.",
@@ -2224,10 +2239,19 @@
       "lkm.make.r.bad-source": "请选择启动分区",
       "lkm.st.customMismatch": "你的对象是为其他内核构建的：请用新的导出信息重新构建",
       "lkm.status": "内核补丁",
-      "lkm.load": "立即加载",
-      "lkm.unload": "卸载",
+      "lkm.hotLoad": "热加载",
+      "lkm.hotUnload": "热卸载",
+      "lkm.loading": "正在加载…",
+      "lkm.unloading": "正在卸载…",
+      "lkm.st.stillLoaded": "仍已加载：卸载没有成功",
+      "lkm.reload": "更新之后",
+      "lkm.rl.same": "保持加载：更新没有改变内核对象",
+      "lkm.rl.reloaded": "已换上更新中的内核对象，无需重启",
+      "lkm.rl.keptOld": "更新中的内核对象无法加载：之前的仍在使用",
+      "lkm.rl.failed": "更新中的内核对象无法加载，补丁已关闭：请点“热加载”",
+      "lkm.rl.notLive": "更新的文件没有生效：重启以完成更新",
       "lkm.auto": "每次开机加载",
-      "lkm.autoDesc": "默认关闭。请仅在手动“加载”成功后开启。若某次开机在加载对象时崩溃，下次开机会跳过加载并自动关闭此选项，因此不会导致手机 bootloop。",
+      "lkm.autoDesc": "默认关闭。请仅在“热加载”成功后开启。若某次开机在加载对象时崩溃，下次开机会跳过加载并自动关闭此选项，因此不会导致手机 bootloop。",
       "lkm.boot": "上次开机",
       "lkm.manage": "内核补丁设置",
       "lkm.notNeeded": "你的密钥库 RKP 证书记录为 green，或未记录启动状态：不会因此出现警告，因此无需此功能。",
@@ -4662,7 +4686,7 @@
       "no-duck": "lkm.st.noDuck", "no-kmi": "lkm.st.noKmi", "no-ko": "lkm.st.noKo",
       "no-va": "lkm.st.noVa", "load-failed": "lkm.st.failed",
       "pending": "lkm.st.pending", "boot-guard": "lkm.st.bootGuard", "boot-none": "lkm.st.none",
-      "custom-mismatch": "lkm.st.customMismatch"
+      "custom-mismatch": "lkm.st.customMismatch", "still-loaded": "lkm.st.stillLoaded"
     };
     return map[state] ? t(map[state]) : (state || t("lkm.st.off"));
   }
@@ -4677,6 +4701,10 @@
       renderVb();
       syncLkmNeeded();
       renderMode();
+      renderLkmToggle();
+      var rl = { same: "lkm.rl.same", reloaded: "lkm.rl.reloaded", "kept-old": "lkm.rl.keptOld", failed: "lkm.rl.failed", "not-live": "lkm.rl.notLive" }[st.RELOAD || ""];
+      document.getElementById("lkmReloadRow").style.display = rl ? "" : "none";
+      dyn(document.getElementById("lkmReload")).textContent = rl ? t(rl) : "";
       document.getElementById("lkmMfrToggle").checked = st.MFR_OFF !== "1";
       // the keeper follows installs and zygote restarts; a load starts it, an update can leave it stopped
       if (st.STATE === "loaded" && st.KEEP === "stopped") ksuExec("sh " + RKPVB_SH + " keep-start >/dev/null 2>&1");
@@ -4718,17 +4746,32 @@
     var c = document.getElementById("lkmCard");
     if (c && c.scrollIntoView) c.scrollIntoView({ behavior: "smooth", block: "start" });
   });
-  document.getElementById("lkmLoadBtn").addEventListener("click", function () {
-    var b = this; b.disabled = true;
-    withBusyEl(document.getElementById("lkmCard"), function () { return ksuExecBg("sh " + RKPVB_SH + " load"); }).then(function (res) {
-      var out = (res && res.stdout) || "", ok = out.indexOf("RKPVB_STATE=loaded") === 0 || out.indexOf("loaded-insmod") >= 0;
-      showToast(ok ? t("toast.lkmLoaded") : lkmStateLabel((out.match(/^RKPVB_STATE=(.*)$/m) || [])[1] || ""), 0, ok ? "" : "RKP-08");
-      b.disabled = false; loadLkmStatus();
-    });
-  });
-  document.getElementById("lkmUnloadBtn").addEventListener("click", function () {
-    var b = this; b.disabled = true;
-    withBusyEl(document.getElementById("lkmCard"), function () { return ksuExecBg("sh " + RKPVB_SH + " unload"); }).then(function () { showToast(t("toast.lkmUnloaded")); b.disabled = false; loadLkmStatus(); });
+  // One button for the kernel patch: Hot load while the object is out, Hot unload while it is in (status STATE). It does
+  // what it says, a second tap waits for the first, and the state is read again after every action, so the label never
+  // lags behind the kernel. Hot load runs under the boot guard (rkpvb_lkm.sh hotload).
+  var lkmBusy = false;
+  function renderLkmToggle() {
+    if (lkmBusy) return;
+    var b = document.getElementById("lkmToggleBtn"), st = (lkmSt || {}).STATE || "", loaded = st === "loaded";
+    b.textContent = t(loaded ? "lkm.hotUnload" : "lkm.hotLoad");
+    b.classList.toggle("primary", !loaded);
+    b.setAttribute("data-act", loaded ? "unload" : "load");
+    b.disabled = !st;                        // the status is not read yet
+  }
+  document.getElementById("lkmToggleBtn").addEventListener("click", function () {
+    if (lkmBusy) return;
+    var b = this, unload = b.getAttribute("data-act") === "unload";
+    lkmBusy = true; b.disabled = true;
+    b.textContent = t(unload ? "lkm.unloading" : "lkm.loading");
+    var done = function () { lkmBusy = false; loadLkmStatus(); };
+    withBusyEl(document.getElementById("lkmCard"), function () {
+      return ksuExecBg("sh " + RKPVB_SH + (unload ? " unload" : " hotload"));
+    }).then(function (res) {
+      var m = (String((res && res.stdout) || "").match(/^RKPVB_STATE=(.*)$/m) || [])[1] || "";
+      var ok = unload ? m === "unloaded" : (m === "loaded" || m === "loaded-insmod");
+      showToast(ok ? t(unload ? "toast.lkmUnloaded" : "toast.lkmLoaded") : lkmStateLabel(m || (unload ? "still-loaded" : "load-failed")), 0, ok ? "" : "RKP-08");
+      done();
+    }, done);
   });
   // Your own object (docs/custom-lkm.md): dump this kernel's info to Download, install the result from Download.
   function kvOut(out) {
@@ -4985,7 +5028,7 @@
   document.getElementById("modeLkmBtn").addEventListener("click", function () { document.getElementById("vbLkmBtn").click(); });
   document.getElementById("lkmAutoToggle").addEventListener("change", function () {
     var on = this.checked;
-    ksuExec(on ? 'touch "' + VB_AUTO_PATH + '" && rm -f "' + VB_BOOT_PATH + '"' : 'rm -f "' + VB_AUTO_PATH + '"')
+    ksuExec(on ? 'touch "' + VB_AUTO_PATH + '" && rm -f "' + VB_BOOT_PATH + '" "' + VB_GUARD_PATH + '"' : 'rm -f "' + VB_AUTO_PATH + '"')
       .then(function () { showToast(on ? t("toast.lkmAuto") : t("toast.lkmAutoOff")); loadLkmStatus(); });
   });
 
@@ -5008,7 +5051,7 @@
   });
 
   document.getElementById("hotApplyBtn").addEventListener("click", function () {
-    return ksuExec(runScriptCmd("--hot-apply")).then(function (res) {
+    return ksuExec(runScriptCmd("--hot-apply") + "; _rc=$?; sh " + RKPVB_SH + " sync >/dev/null 2>&1; exit $_rc").then(function (res) {
       var msg = (res.stdout || res.stderr || "").trim();
       showToast(msg || (res.errno === 0 ? t("toast.hotApplied") : t("toast.hotFailed")), 0, res.errno === 0 ? "" : "SET-05");
       loadStatus();

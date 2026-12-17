@@ -253,6 +253,18 @@ if [ "$CAN_HOT_INSTALL" = "1" ]; then
       rm -f "$LIVE_DIR/update"
     ) >/dev/null 2>&1 &
   fi
+  # The kernel patch: while it is loaded, the update's object goes in by itself once the new files are live, with no
+  # Unload and Load by hand. rkpvb_lkm.sh reload keeps the same object in, swaps in a changed one under the boot guard,
+  # and puts the old one back if the new one will not load; Settings > kernel patch shows what it did. In its own
+  # session, so it outlives this script.
+  if grep -q '^rkpvb ' /proc/modules 2>/dev/null && [ -f "$MODPATH/rkpvb_lkm.sh" ]; then
+    if command -v setsid >/dev/null 2>&1; then
+      setsid sh "$MODPATH/rkpvb_lkm.sh" reload-after "$MODPATH" "$LIVE_DIR" </dev/null >/dev/null 2>&1 &
+    else
+      nohup sh "$MODPATH/rkpvb_lkm.sh" reload-after "$MODPATH" "$LIVE_DIR" </dev/null >/dev/null 2>&1 &
+    fi
+    ui_print "- Kernel patch is loaded: the update's kernel object goes in without a reboot"
+  fi
   ui_print "- Hot-install complete (WebUI ready immediately, no reboot required)"
 else
   # --mark-reboot touches the flag and refreshes the module description.
