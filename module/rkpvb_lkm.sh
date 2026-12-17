@@ -42,6 +42,8 @@
 #                       write it to the loaded object (feat/lkm-spoof)
 #   mfr-test <pkg> <value>  try the kernel path on one app: only <pkg> gets <value> (same size class as the current
 #                       manufacturer) at its next start; "sync" puts the real config back
+#   keep                the keeper a load starts: syncs the object when apps are installed, zygote64 restarts or the
+#                       keybox changes, so the kernel keeps every app it can (see cmd_keep)
 #   make <part|file>    make the object from a boot image (a partition above, or an image file): read its kernel, take
 #                       the built-in object of its KMI, give it that kernel's exact vermagic, and load it. init_boot
 #                       holds no kernel: its slot's boot is read. Only the kernel that runs now can be made for.
@@ -238,10 +240,13 @@ pick_ko() {
 # helper rkpvb_jstr finds them, this works out what each installed app should read (the same rules as the Zygisk
 # companion, zygisk/jni/main.cpp: companion_handler) and the object rewrites the app's copy as it starts. What the
 # object covers goes to $MFR_KMAP, so the companion leaves those apps alone; everything else stays with Zygisk:
-# apps installed later, the Pixel Camera fixer, the Android 17 property override for detectors, a value that does not
-# fit, a zygote64 that restarted since.
+# the Pixel Camera fixer, the Android 17 property override for detectors, a value that does not fit, and, until the
+# keeper below syncs again, apps installed since and a zygote64 that restarted since.
 MFR_OFF="$ADB_DIR/rkp_mfr_auto.vb_mfr_off"     # exists: Build's manufacturer stays with Zygisk only
 MFR_KMAP="$ADB_DIR/rkp_mfr_auto.mfr_kmap"      # "zp=<zygote64 pid>", then "<appid> <0|1|2>" per app the object covers
+MFR_STATE="$ADB_DIR/rkp_mfr_auto.mfr_state"    # the last sync: "on|off <reason> <apps the object covers> <apps Zygisk keeps>"
+MFR_HOLD="$ADB_DIR/rkp_mfr_auto.mfr_test"      # exists while mfr-test's setting stands: the keeper leaves it (sync ends it)
+KEEP_PID="$ADB_DIR/rkp_mfr_auto.mfr_keep.pid"  # the keeper (keep), while it runs
 JSTR="${RKPVB_TEST_JSTR:-$HELPERDIR/arm64-v8a/rkpvb_jstr}"
 # mirrors of zygisk/jni/main.cpp (keep in step): root managers, attestation verifiers, protected system apps, Google's
 # core packages
@@ -257,16 +262,19 @@ jstr_ready() { [ -x "$JSTR" ] || chmod 0755 "$JSTR" 2>/dev/null; [ -f "$JSTR" ] 
 mfr_step() { echo $(( (16 + ${#1} + 7) / 8 )); }
 mfr_list() { [ -r "$1" ] && sed 's/[[:space:]]*$//; /^#/d; /^$/d' "$1" | tr '\n' ' '; }
 
-# The "mfr" value for zygote64 pid $1 on the first line, then "<appid> <0|1|2>" for each app it covers; nothing (and
-# status 1) when the object has nothing to do: switched off, one manufacturer for both, the helper or the objects not
-# found.
+# The "mfr" value for zygote64 pid $1 on the first line, then "<appid> <0|1|2>" for each app it covers, then "#z <n>":
+# how many apps stay with Zygisk. When the object has nothing to do, "#off <reason>" alone and status 1:
+#   switched-off  the Settings switch   not-needed  one manufacturer for both (keybox and phone)   bad-value
+#   no-helper     rkpvb_jstr missing     not-found   Build's Strings not found in zygote64
+#   no-list       packages.list unread   too-many    the ranges do not fit the parameter
+mfr_off() { echo "#off $1"; return 1; }
 mfr_conf() {
   _z=$1
-  [ -f "$MFR_OFF" ] && return 1
+  [ -f "$MFR_OFF" ] && { mfr_off switched-off; return 1; }
   _R=$(head -n 1 "$ADB_DIR/rkp_mfr_auto.real_mfr" 2>/dev/null); _K=$(head -n 1 "$ADB_DIR/rkp_mfr_auto.mfr" 2>/dev/null)
-  [ -n "$_R" ] && [ -n "$_K" ] && [ "$_R" != "$_K" ] || return 1
-  case "$_R$_K" in *[\;,:=]*) return 1 ;; esac
-  jstr_ready || return 1
+  [ -n "$_R" ] && [ -n "$_K" ] && [ "$_R" != "$_K" ] || { mfr_off not-needed; return 1; }
+  case "$_R$_K" in *[\;,:=]*) mfr_off bad-value; return 1 ;; esac
+  jstr_ready || { mfr_off no-helper; return 1; }
   _md=$(prop ro.product.model); _dv=$(prop ro.product.device); _nm=$(prop ro.product.name); _hw=$(prop ro.hardware)
   # the two fields hold the keybox's or the real value, whichever the props had when zygote64 started
   _objs=""; _kl=""; _olds=""
@@ -279,7 +287,7 @@ mfr_conf() {
       _objs="$_objs${_objs:+,}$_f:$_v"; _olds="$_olds $_v"
     done
   done
-  [ -n "$_objs" ] || return 1
+  [ -n "$_objs" ] || { mfr_off not-found; return 1; }
   # a value fits when every object holding another value has the same size step
   _fitR=1; _fitK=1
   for _o in $_olds; do
@@ -294,7 +302,7 @@ mfr_conf() {
   _excl=" $(mfr_list "$ADB_DIR/rkp_mfr_auto.exclude")"; _cam=" $(mfr_list "$ADB_DIR/rkp_mfr_auto.cam_auto")"
   _prot="$PROT_PKGS$(mfr_list "$ADB_DIR/rkp_mfr_auto.protected") "
   _list="${RKPVB_TEST_PKGLIST:-/data/system/packages.list}"
-  [ -r "$_list" ] || return 1
+  [ -r "$_list" ] || { mfr_off no-list; return 1; }
   _map=$(while read -r _p _u _rest; do
     case "$_u" in ''|*[!0-9]*) continue ;; esac
     _a=$((_u % 100000)); [ "$_a" -ge 10000 ] && [ "$_a" -le 19999 ] || continue
@@ -328,27 +336,116 @@ mfr_conf() {
       s = $1; e = $1; v = $2; r = s ":" v }
     END { if (s != "") out = out sep r; print out }')
   _conf="zp=$_z;k=$_kl;o=$_objs;a=$_R;b=$_K;m=$_ranges"
-  [ "${#_conf}" -le 3900 ] || return 1
+  [ "${#_conf}" -le 3900 ] || { mfr_off too-many; return 1; }
   printf '%s\n' "$_conf"
   printf '%s\n' "$_map" | awk '$2 != "z"'
+  echo "#z $(printf '%s\n' "$_map" | awk '$2 == "z"' | grep -c .)"
 }
 
+# what the last sync did, for status and the WebUI's Mode line: "on|off <reason> <apps in the kernel> <apps with Zygisk>"
+mfr_state() {
+  printf '%s %s %s %s\n' "$1" "$2" "${3:-0}" "${4:-0}" > "$MFR_STATE.new" 2>/dev/null && mv -f "$MFR_STATE.new" "$MFR_STATE"
+}
 # give the loaded object the current "mfr" value and write what it covers for the companion (or remove that file)
 mfr_sync() {
+  rm -f "$MFR_HOLD"                              # the real setting again: an mfr-test ends here
   _z=$(pidof zygote64 2>/dev/null); _z=${_z%% *}
   [ -n "$RKPVB_TEST_ZYGOTE" ] && _z=$RKPVB_TEST_ZYGOTE
-  [ -n "$_z" ] && [ -e "$PARAMS/mfr" ] || { rm -f "$MFR_KMAP"; echo "RKPVB_MFR=off"; return 0; }
-  _all=$(mfr_conf "$_z") || _all=""
-  _c=$(printf '%s\n' "$_all" | head -n 1)
-  if [ -n "$_c" ] && printf '%s\n' "$_c" > "$PARAMS/mfr" 2>/dev/null; then
-    { echo "zp=$_z"; printf '%s\n' "$_all" | sed '1d'; } > "$MFR_KMAP.new" && chmod 0644 "$MFR_KMAP.new" && mv -f "$MFR_KMAP.new" "$MFR_KMAP"
-    echo "RKPVB_MFR=on"
-    echo "RKPVB_MFR_APPS=$(printf '%s\n' "$_all" | sed '1d' | grep -c .)"
-  else
-    printf '\n' > "$PARAMS/mfr" 2>/dev/null
-    rm -f "$MFR_KMAP"
-    echo "RKPVB_MFR=off"
+  _why=""
+  [ -n "$_z" ] || _why=no-zygote
+  [ -n "$_why" ] || [ -e "$PARAMS/mfr" ] || _why=old-object     # an object from before this parameter
+  _all=""; _c=""
+  if [ -z "$_why" ]; then
+    _all=$(mfr_conf "$_z")
+    _c=$(printf '%s\n' "$_all" | head -n 1)
+    case "$_c" in
+      '#off '*) _why=$(printf '%s\n' "$_c" | sed 's/^#off //') ;;
+      '') _why=failed ;;
+    esac
   fi
+  if [ -z "$_why" ] && printf '%s\n' "$_c" > "$PARAMS/mfr" 2>/dev/null; then
+    _cov=$(printf '%s\n' "$_all" | sed '1d' | grep -v '^#')
+    _n=$(printf '%s\n' "$_cov" | grep -c .); _nz=$(printf '%s\n' "$_all" | sed -n 's/^#z //p')
+    { echo "zp=$_z"; [ -z "$_cov" ] || printf '%s\n' "$_cov"; } > "$MFR_KMAP.new" && chmod 0644 "$MFR_KMAP.new" \
+      && mv -f "$MFR_KMAP.new" "$MFR_KMAP"
+    mfr_state on ok "$_n" "${_nz:-0}"
+    echo "RKPVB_MFR=on"
+    echo "RKPVB_MFR_APPS=$_n"
+    echo "RKPVB_MFR_ZAPPS=${_nz:-0}"
+  else
+    [ -n "$_why" ] || _why=write-failed
+    [ -e "$PARAMS/mfr" ] && printf '\n' > "$PARAMS/mfr" 2>/dev/null
+    rm -f "$MFR_KMAP"
+    mfr_state off "$_why"
+    echo "RKPVB_MFR=off"
+    echo "RKPVB_MFR_REASON=$_why"
+  fi
+}
+
+# ---- keep: the kernel path follows the phone ------------------------------------------------------------------------
+# A load starts it (Load now, or load at boot); an unload stops it. Every $RKPVB_KEEP_SECS (30) it looks at what the
+# manufacturer path depends on: zygote64's pid, the installed apps, the keybox's and the phone's manufacturer, the app
+# list and its settings. When any of it changed it syncs the object, so an app installed since, or a zygote64 that
+# restarted, moves from Zygisk to the kernel without a visit to the WebUI. It does nothing while the object is not
+# loaded or the path is switched off, and its sleep stops while the phone sleeps: a few stat calls a minute. After a
+# zygote64 restart it waits for system_server to run from the new zygote (its classes are loaded by then); a find that
+# found nothing is tried again on the next rounds, $RKPVB_KEEP_TRIES (5) times per zygote.
+keep_sig() {
+  printf '%s' "$1"
+  for _f in "${RKPVB_TEST_PKGLIST:-/data/system/packages.list}" "$ADB_DIR/rkp_mfr_auto.real_mfr" "$ADB_DIR/rkp_mfr_auto.mfr" \
+            "$ADB_DIR/rkp_mfr_auto.mode" "$ADB_DIR/rkp_mfr_auto.exclude" "$ADB_DIR/rkp_mfr_auto.cam_auto" \
+            "$ADB_DIR/rkp_mfr_auto.protected" "$ADB_DIR/rkp_mfr_auto.conf"; do
+    printf ' %s' "$(stat -c '%Y:%s' "$_f" 2>/dev/null || echo -)"
+  done
+}
+# zygote64 $1 has loaded its classes: system_server runs as its child
+zygote_ready() {
+  [ -n "$RKPVB_TEST" ] && return 0
+  for _s in $(pidof system_server 2>/dev/null); do
+    [ "$(sed -n 's/^PPid:[[:space:]]*//p' "/proc/$_s/status" 2>/dev/null)" = "$1" ] && return 0
+  done
+  return 1
+}
+keep_running() {
+  _kp=$(cat "$KEEP_PID" 2>/dev/null)
+  [ -n "$_kp" ] && [ "$_kp" != "$$" ] && grep -q 'rkpvb_lkm' "/proc/$_kp/cmdline" 2>/dev/null
+}
+keep_start() {
+  [ -n "$RKPVB_TEST" ] && return 0
+  keep_running && return 0
+  nohup sh "$MODDIR/rkpvb_lkm.sh" keep </dev/null >/dev/null 2>&1 &
+}
+keep_stop() { keep_running && kill "$_kp" 2>/dev/null; rm -f "$KEEP_PID"; }
+cmd_keep() {
+  keep_running && { echo "RKPVB_KEEP=running"; return 0; }
+  echo $$ > "$KEEP_PID"
+  # two started at once: the one whose pid stayed in the file goes on
+  [ -n "$RKPVB_KEEP_ROUNDS" ] || { sleep 1; [ "$(cat "$KEEP_PID" 2>/dev/null)" = "$$" ] || return 0; }
+  _last=""; _tries=0; _tz=""; _round=0
+  while :; do
+    _z=$(pidof zygote64 2>/dev/null); _z=${RKPVB_TEST_ZYGOTE:-${_z%% *}}
+    if [ -f "$MFR_OFF" ] || [ -z "$_z" ] || ! is_loaded || [ ! -e "$PARAMS/mfr" ]; then
+      _last=""
+    elif [ "$(cat "$MFR_HOLD" 2>/dev/null)" = "$_z" ]; then
+      :                                          # mfr-test's setting stands until sync (or a new zygote64)
+    elif zygote_ready "$_z"; then
+      _s=$(keep_sig "$_z")
+      if [ "$_s" != "$_last" ]; then
+        [ "$_z" = "$_tz" ] || { _tz=$_z; _tries=0; }
+        _r=$(mfr_sync)
+        _tries=$((_tries + 1))
+        if [ "$(kv_of RKPVB_MFR_REASON "$_r")" = not-found ] && [ "$_tries" -lt "${RKPVB_KEEP_TRIES:-5}" ]; then
+          :                                      # find again next round
+        else
+          _last=$_s
+        fi
+      fi
+    fi
+    _round=$((_round + 1))
+    [ -n "$RKPVB_KEEP_ROUNDS" ] && [ "$_round" -ge "$RKPVB_KEEP_ROUNDS" ] && break   # tests
+    sleep "${RKPVB_KEEP_SECS:-30}"
+  done
+  rm -f "$KEEP_PID"
 }
 
 # one app, a value of your choice: the whole kernel path (find, parameter, rewrite at app start, companion skip)
@@ -379,6 +476,8 @@ cmd_mfr_test() {
   fi
   printf '%s\n' "zp=$_z;k=$(kv_of JSTR_KLASS "$_r");o=$_o;a=$_v;b=$_v;m=$_a:1" > "$PARAMS/mfr" || { echo "RKPVB_MFR_TEST=failed"; return 1; }
   printf 'zp=%s\n%s 1\n' "$_z" "$_a" > "$MFR_KMAP"
+  printf '%s\n' "$_z" > "$MFR_HOLD"            # the keeper leaves this setting alone until sync
+  mfr_state on test 1 0
   echo "RKPVB_MFR_TEST=ok"
   echo "RKPVB_MFR_TEST_OBJS=$_o"
 }
@@ -425,6 +524,7 @@ cmd_load() {
   echo "RKPVB_UID=${_uid:-none}"
   echo "RKPVB_VA=$_va"
   mfr_sync
+  keep_start
 }
 
 # sync: the WebUI runs this after the app list changed. The loaded object swaps its list live (new apps armed at
@@ -493,7 +593,8 @@ cmd_boot() {
 
 cmd_unload() {
   if [ -n "$RKPVB_TEST" ]; then echo "RKPVB_STATE=test-skip"; return 0; fi
-  rm -f "$MFR_KMAP"                       # the Zygisk part takes Build's manufacturer back first
+  rm -f "$MFR_KMAP" "$MFR_HOLD"           # the Zygisk part takes Build's manufacturer back first
+  keep_stop
   rmmod "$MODNAME" 2>/dev/null
   if is_loaded; then echo "RKPVB_STATE=still-loaded"; return 1; fi
   echo "RKPVB_STATE=unloaded"
@@ -534,6 +635,21 @@ cmd_status() {
   if [ -f "$MFR_OFF" ]; then echo "RKPVB_MFR_OFF=1"; else echo "RKPVB_MFR_OFF=0"; fi
   [ -r "$PARAMS/mfr" ] && echo "RKPVB_MFR_LIVE=$(head -n 1 "$PARAMS/mfr" 2>/dev/null)"
   [ -f "$MFR_KMAP" ] && echo "RKPVB_MFR_APPS=$(($(grep -c . "$MFR_KMAP") - 1))"
+  # the Mode line on Home: what the last sync did, and whether it still holds (a new zygote64 waits for the keeper)
+  _ms=off; _mr=not-loaded; _mn=0; _mz=0
+  if is_loaded; then
+    _mr=not-synced
+    [ -f "$MFR_STATE" ] && read -r _ms _mr _mn _mz < "$MFR_STATE"
+    if [ "$_ms" = on ]; then
+      _z=$(pidof zygote64 2>/dev/null); _z=${RKPVB_TEST_ZYGOTE:-${_z%% *}}
+      [ "$(sed -n '1s/^zp=//p' "$MFR_KMAP" 2>/dev/null)" = "$_z" ] || { _ms=off; _mr=zygote-restarted; }
+    fi
+  fi
+  echo "RKPVB_MFR_STATE=$_ms"
+  echo "RKPVB_MFR_REASON=$_mr"
+  echo "RKPVB_MFR_KAPPS=${_mn:-0}"
+  echo "RKPVB_MFR_ZAPPS=${_mz:-0}"
+  if keep_running; then echo "RKPVB_KEEP=running"; else echo "RKPVB_KEEP=stopped"; fi
   if [ -f "$BOOTSTATE" ]; then
     _b=$(head -n 1 "$BOOTSTATE" 2>/dev/null)
     echo "RKPVB_BOOT=${_b:-none}"
@@ -771,7 +887,11 @@ case "$1" in
   make)    cmd_make "$2" ;;
   mfr-test) cmd_mfr_test "$2" "$3" ;;
   mfr)     if is_loaded; then mfr_sync; else _z=$(pidof zygote64 2>/dev/null)
-             mfr_conf "${RKPVB_TEST_ZYGOTE:-${_z%% *}}" | sed '1s/^/RKPVB_MFR_CONF=/; 2,$s/^/RKPVB_MFR_APP=/'; fi ;;
-  *) echo "usage: rkpvb_lkm.sh kmi|va|load [debug]|boot|unload|status|sync|dump|install [file]|remove|kmis|setkmi <kmi|auto>|parts|make <part|file>" >&2; exit 2 ;;
+             mfr_conf "${RKPVB_TEST_ZYGOTE:-${_z%% *}}" | awk '/^#off /{ print "RKPVB_MFR_REASON=" substr($0, 6); next }
+               /^#z /{ print "RKPVB_MFR_ZAPPS=" substr($0, 4); next } NR == 1 { print "RKPVB_MFR_CONF=" $0; next }
+               { print "RKPVB_MFR_APP=" $0 }'; fi ;;
+  keep)    cmd_keep ;;
+  keep-start) keep_start; echo "RKPVB_KEEP=started" ;;   # the WebUI, when an update left the keeper stopped
+  *) echo "usage: rkpvb_lkm.sh kmi|va|load [debug]|boot|unload|status|sync|dump|install [file]|remove|kmis|setkmi <kmi|auto>|parts|make <part|file>|mfr|mfr-test <pkg> <value>|keep" >&2; exit 2 ;;
 esac
 exit 0

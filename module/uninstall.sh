@@ -3,6 +3,9 @@
 #
 # resetprop changes are not persistent, so the props return to their stock
 # values after the next reboot. Remove the runtime state this module created.
+# the kernel manufacturer path's keeper (rkpvb_lkm.sh keep), if it runs
+_kp=$(cat /data/adb/rkp_mfr_auto.mfr_keep.pid 2>/dev/null)
+[ -n "$_kp" ] && grep -q rkpvb_lkm "/proc/$_kp/cmdline" 2>/dev/null && kill "$_kp" 2>/dev/null
 rm -f /data/adb/rkp_mfr_auto.conf \
       /data/adb/rkp_mfr_auto.mfr \
       /data/adb/rkp_mfr_auto.real_mfr \
@@ -36,6 +39,9 @@ rm -f /data/adb/rkp_mfr_auto.conf \
       /data/adb/rkp_mfr_auto.picker \
       /data/adb/rkp_mfr_auto.mfr_kmap \
       /data/adb/rkp_mfr_auto.vb_mfr_off \
+      /data/adb/rkp_mfr_auto.mfr_state \
+      /data/adb/rkp_mfr_auto.mfr_test \
+      /data/adb/rkp_mfr_auto.mfr_keep.pid \
       /data/adb/rkp_mfr_auto.open_hint \
       /data/adb/rkp_mfr_auto.log
 rm -f /data/adb/rkp_mfr_auto.seen.* /data/adb/rkp_mfr_auto.cam_auto.*.tmp /data/adb/rkp_mfr_auto.cross.tmp /data/adb/rkp_mfr_auto.*.restore.tmp

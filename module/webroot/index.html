@@ -924,6 +924,11 @@
           <span class="kv-key" data-i18n="kv.zygisk">Zygisk backend</span>
           <span class="kv-val" id="zygiskVal">-</span>
         </div>
+        <!-- which part gives apps the keybox's manufacturer: the kernel object (rkpvb_lkm.sh, mfr), Zygisk, or both -->
+        <div class="kv-row">
+          <span class="kv-key" data-i18n="kv.mode">Mode</span>
+          <span class="kv-val" id="modeVal">-</span>
+        </div>
         <div class="kv-row">
           <span class="kv-key" data-i18n="kv.keystoreModule">Keystore module</span>
           <span class="kv-val" id="ksModuleVal">-</span>
@@ -936,6 +941,8 @@
         <div id="vbNote" class="setting-desc" style="display:none;margin-top:10px;"><span id="vbNoteText"></span>
           <button type="button" id="vbHelp" class="status-help"></button>
           <div style="margin-top:8px;"><button type="button" class="btn-chip" id="vbLkmBtn" data-i18n="lkm.manage">Kernel patch settings</button></div></div>
+        <div id="modeNote" class="setting-desc" style="display:none;margin-top:10px;"><span id="modeNoteText"></span>
+          <div id="modeBtnRow" style="display:none;margin-top:8px;"><button type="button" class="btn-chip" id="modeLkmBtn" data-i18n="lkm.manage">Kernel patch settings</button></div></div>
       </div>
 
       <div class="card" id="appsCard">
@@ -1108,6 +1115,13 @@
             <div class="setting-desc" data-i18n="lkm.autoDesc"></div>
           </div>
           <label class="switch"><input type="checkbox" id="lkmAutoToggle" /><span class="slider"></span></label>
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-title" data-i18n="lkm.mfr">Manufacturer through the kernel</div>
+            <div class="setting-desc" data-i18n="lkm.mfrDesc"></div>
+          </div>
+          <label class="switch"><input type="checkbox" id="lkmMfrToggle" checked /><span class="slider"></span></label>
         </div>
         <!-- the kernel object: the built-in one of the detected KMI or of the one you choose (custom GKI kernels whose
              name leaves it out), one made from the boot image for this exact kernel, or your own built in a fork.
@@ -1385,6 +1399,7 @@
 
   var SCRIPT_PATH = "/data/adb/modules/rkp_mfr_auto/post-fs-data.sh";
   var RKPVB_SH = "/data/adb/modules/rkp_mfr_auto/rkpvb_lkm.sh";
+  var VB_MFR_OFF_PATH = "/data/adb/rkp_mfr_auto.vb_mfr_off";   // exists: Build's manufacturer stays with Zygisk only
   // after a change to the app list or its mode: the kernel object, when loaded, takes the new per-app manufacturer at
   // once (rkpvb_lkm.sh sync); the result of the save itself stays what decides the message
   var KMFR_SYNC = " && { sh " + "/data/adb/modules/rkp_mfr_auto/rkpvb_lkm.sh" + " sync >/dev/null 2>&1; true; }";       // boot-state LKM loader (Duck + picked apps)
@@ -1761,10 +1776,35 @@
       "toast.lkmUnloaded": "Boot-state patch unloaded",
       "toast.lkmAuto": "Load at boot turned on",
       "toast.lkmAutoOff": "Load at boot turned off",
+      "lkm.mfr": "Manufacturer through the kernel",
+      "lkm.mfrDesc": "While the kernel patch is loaded, it also gives each app the keybox's manufacturer as the app starts, so Zygisk does not have to. Apps the kernel cannot cover stay with Zygisk, which stays loaded as the fallback. Off: Zygisk does all of it.",
+      "toast.lkmMfrOn": "The kernel takes over the manufacturer where it can",
+      "toast.lkmMfrOff": "Zygisk does the manufacturer again",
       "kv.attestMfr": "Attestation ID manufacturer",
       "props.stockNote": "ro.product.manufacturer is left as it is on this phone: its own camera stops working with another value. Apps still get the keybox manufacturer.",
       "attest.note": "Oh My Keymint validates attestation IDs against config.toml, so this stays {attest} while the keybox manufacturer is {mfr}. This keeps key generation and Play Integrity working. For full consistency, set manufacturer under [device] in OMK config.toml to {mfr} and restart OMK.",
       "kv.zygisk": "Zygisk backend",
+      "kv.mode": "Mode",
+      "mode.kernel": "Kernel (LKM)",
+      "mode.both": "Kernel + Zygisk",
+      "mode.zygisk": "Zygisk",
+      "mode.notNeeded": "Not needed",
+      "mode.test": "Kernel test",
+      "mode.off": "Off",
+      "mode.note.notNeeded": "Your keybox and this phone are both {mfr}, so no app needs another manufacturer.",
+      "mode.note.kernel": "The kernel object gives {k} apps the keybox's manufacturer as they start. Zygisk stays loaded as the fallback.",
+      "mode.note.kernelOnly": "The kernel object gives {k} apps the keybox's manufacturer as they start. There is no Zygisk to fall back on.",
+      "mode.note.both": "{k} apps get it from the kernel object, {z} from Zygisk (the camera fix, Android 17 detectors, or a value of another length).",
+      "mode.note.kernelNoZygisk": "{k} apps get it from the kernel object. {z} need Zygisk, which is not running, so they keep the phone's own manufacturer.",
+      "mode.note.test": "An mfr-test is running on one app. Run sync, or reboot, to go back.",
+      "mode.note.off": "Neither Zygisk nor the kernel object is running, so apps read the phone's own manufacturer.",
+      "mode.why.notLoaded": "The kernel patch is not loaded. Load it and the kernel object takes over from Zygisk.",
+      "mode.why.noObject": "This kernel has no kernel object, so Zygisk does it.",
+      "mode.why.switchedOff": "Manufacturer through the kernel is switched off in Settings.",
+      "mode.why.notFound": "The kernel object could not find Build's manufacturer in zygote, so Zygisk does it.",
+      "mode.why.syncing": "Zygote just started: the kernel object takes over again within a minute.",
+      "mode.why.oldObject": "The loaded kernel object is older than the module. Load it again to use the kernel.",
+      "mode.why.other": "The kernel object cannot take over right now ({why}), so Zygisk does it.",
       "kv.keystoreModule": "Keystore module",
       "kv.path": "Path",
       "common.none": "(none)",
@@ -2218,10 +2258,35 @@
       "toast.lkmUnloaded": "已卸载启动状态补丁",
       "toast.lkmAuto": "已开启开机加载",
       "toast.lkmAutoOff": "已关闭开机加载",
+      "lkm.mfr": "通过内核设置制造商",
+      "lkm.mfrDesc": "内核补丁加载期间，它还会在每个应用启动时给它 keybox 的制造商，这样就不需要 Zygisk。内核无法覆盖的应用仍由 Zygisk 处理，Zygisk 保持加载作为后备。关闭：全部由 Zygisk 处理。",
+      "toast.lkmMfrOn": "内核会在可能时接管制造商",
+      "toast.lkmMfrOff": "制造商重新由 Zygisk 处理",
       "kv.attestMfr": "认证 ID 厂商",
       "props.stockNote": "在这台手机上 ro.product.manufacturer 保持原值：改成其他值后系统自带相机无法工作。应用仍会获得 keybox 的厂商。",
       "attest.note": "Oh My Keymint 会用 config.toml 校验认证 ID，因此这里保持 {attest}，而密钥库厂商为 {mfr}。这样可保证密钥生成和 Play Integrity 正常。如需完全一致，可将 OMK config.toml 中 [device] 的 manufacturer 改为 {mfr} 并重启 OMK。",
       "kv.zygisk": "Zygisk 后端",
+      "kv.mode": "模式",
+      "mode.kernel": "内核 (LKM)",
+      "mode.both": "内核 + Zygisk",
+      "mode.zygisk": "Zygisk",
+      "mode.notNeeded": "无需",
+      "mode.test": "内核测试",
+      "mode.off": "未运行",
+      "mode.note.notNeeded": "你的 keybox 和这台手机都是 {mfr}，没有应用需要换制造商。",
+      "mode.note.kernel": "内核对象在 {k} 个应用启动时给它们 keybox 的制造商。Zygisk 仍保持加载，作为后备。",
+      "mode.note.kernelOnly": "内核对象在 {k} 个应用启动时给它们 keybox 的制造商。没有 Zygisk 可作后备。",
+      "mode.note.both": "{k} 个应用由内核对象处理，{z} 个由 Zygisk 处理（相机修复、Android 17 检测器，或长度不同的值）。",
+      "mode.note.kernelNoZygisk": "{k} 个应用由内核对象处理。另外 {z} 个需要 Zygisk，但它未运行，这些应用保持手机自己的制造商。",
+      "mode.note.test": "一个应用正在进行 mfr-test。运行 sync 或重启即可恢复。",
+      "mode.note.off": "Zygisk 和内核对象都未运行，应用读取的是手机自己的制造商。",
+      "mode.why.notLoaded": "内核补丁未加载。加载后，内核对象会接替 Zygisk。",
+      "mode.why.noObject": "此内核没有内核对象，所以由 Zygisk 处理。",
+      "mode.why.switchedOff": "“通过内核设置制造商”已在设置中关闭。",
+      "mode.why.notFound": "内核对象没能在 zygote 中找到 Build 的制造商，所以由 Zygisk 处理。",
+      "mode.why.syncing": "Zygote 刚刚启动：内核对象会在一分钟内重新接管。",
+      "mode.why.oldObject": "已加载的内核对象比模块旧。重新加载即可使用内核。",
+      "mode.why.other": "内核对象目前无法接管（{why}），所以由 Zygisk 处理。",
       "kv.keystoreModule": "密钥库模块",
       "kv.path": "路径",
       "common.none": "（无）",
@@ -2936,7 +3001,9 @@
       renderVb();
       renderVbSetting();
       if (appsLoaded) renderWhitelist();   // the Boot state switches follow what the keybox records
-      if (vbReal && vbReal !== "none" && vbReal !== "green") loadLkmStatus();
+      modeSt = { known: true, rkp: rkpMfr, real: data.REAL_MFR || "", zygisk: zygiskBackend };
+      renderMode();
+      loadLkmStatus();
       var attestNote = document.getElementById("attestNote");
       if (attestMfr && rkpMfr && attestMfr !== rkpMfr) {
         attestNote.textContent = t("attest.note", { attest: attestMfr, mfr: rkpMfr });
@@ -4555,6 +4622,40 @@
 
   // --- boot-state LKM control (Settings card; Home shows only the result on the Keybox card; the apps it covers
   //     besides Duck are picked in the Apps tab, Boot state) ---
+  // ---- Mode (Home): which part gives apps the keybox's manufacturer. While the kernel patch is loaded, the kernel object
+  // takes every app it can (rkpvb_lkm.sh mfr, kept in step with installs and zygote restarts by its keeper); Zygisk does
+  // the rest and stays loaded as the fallback. modeSt comes from post-fs-data.sh --status, lkmSt from rkpvb_lkm.sh status.
+  var modeSt = { known: false, rkp: "", real: "", zygisk: "" };
+  function renderMode() {
+    if (!modeSt.known) return;
+    var val = document.getElementById("modeVal"), note = document.getElementById("modeNote");
+    var lk = lkmSt || {}, ms = lk.MFR_STATE || "", why = lk.MFR_REASON || "";
+    var kn = parseInt(lk.MFR_KAPPS || "0", 10) || 0, zn = parseInt(lk.MFR_ZAPPS || "0", 10) || 0;
+    var cls = "info", key = "", msg = "", btn = false;
+    if (!modeSt.rkp) { key = "mode.zygisk"; }
+    else if (modeSt.rkp === modeSt.real || why === "not-needed") { key = "mode.notNeeded"; msg = t("mode.note.notNeeded", { mfr: modeSt.rkp }); }
+    else if (ms === "on" && why === "test") { key = "mode.test"; msg = t("mode.note.test"); }
+    else if (ms === "on") {
+      cls = "ok";
+      if (zn > 0 && modeSt.zygisk) { key = "mode.both"; msg = t("mode.note.both", { k: kn, z: zn }); }
+      else if (zn > 0) { cls = "warn"; key = "mode.kernel"; msg = t("mode.note.kernelNoZygisk", { k: kn, z: zn }); }
+      else { key = "mode.kernel"; msg = t(modeSt.zygisk ? "mode.note.kernel" : "mode.note.kernelOnly", { k: kn }); }
+    } else if (modeSt.zygisk) {
+      key = "mode.zygisk";
+      if (!lk.STATE) msg = "";                                   // the kernel status is not read yet
+      else if (why === "not-loaded") { if (lk.SRC && lk.SRC !== "none") { msg = t("mode.why.notLoaded"); btn = true; } else msg = t("mode.why.noObject"); }
+      else if (why === "switched-off") { msg = t("mode.why.switchedOff"); btn = true; }
+      else if (why === "not-found") msg = t("mode.why.notFound");
+      else if (why === "zygote-restarted" || why === "not-synced") msg = t("mode.why.syncing");
+      else if (why === "old-object") { msg = t("mode.why.oldObject"); btn = true; }
+      else msg = t("mode.why.other", { why: why || "?" });
+    } else { cls = "warn"; key = "mode.off"; msg = t("mode.note.off"); }
+    val.innerHTML = '<span class="pill ' + cls + '">' + escapeHtml(t(key)) + "</span>";
+    document.getElementById("modeNoteText").textContent = msg;
+    note.style.display = msg ? "" : "none";
+    document.getElementById("modeBtnRow").style.display = btn ? "" : "none";
+  }
+
   function lkmStateLabel(state) {
     var map = {
       "loaded": "lkm.st.loaded", "loaded-insmod": "lkm.st.loadedInsmod", "off": "lkm.st.off",
@@ -4575,6 +4676,10 @@
       lkmSt = st;
       renderVb();
       syncLkmNeeded();
+      renderMode();
+      document.getElementById("lkmMfrToggle").checked = st.MFR_OFF !== "1";
+      // the keeper follows installs and zygote restarts; a load starts it, an update can leave it stopped
+      if (st.STATE === "loaded" && st.KEEP === "stopped") ksuExec("sh " + RKPVB_SH + " keep-start >/dev/null 2>&1");
       // which object a load uses: built in for this KMI, your own (and the kernel it was built for), or none
       var src = st.SRC || "none", srcEl = dyn(document.getElementById("lkmSrc"));
       srcEl.textContent = src === "builtin" ? t(st.KMI_PICK ? "lkm.src.builtinPick" : "lkm.src.builtin", { kmi: st.KMI || "?" })
@@ -4870,6 +4975,14 @@
   document.getElementById("lkmGuideBtn").addEventListener("click", function () {
     openExternalUrl(REPO_URL + "/blob/main/docs/" + (lang === "zh" ? "zh-CN/" : "") + "custom-lkm.md");
   });
+  // Manufacturer through the kernel: the flag file rkpvb_lkm.sh reads (exists = off), applied at once by a sync
+  document.getElementById("lkmMfrToggle").addEventListener("change", function () {
+    var on = this.checked, el = this;
+    el.disabled = true;
+    ksuExec((on ? 'rm -f "' + VB_MFR_OFF_PATH + '"' : 'touch "' + VB_MFR_OFF_PATH + '"') + "; sh " + RKPVB_SH + " sync >/dev/null 2>&1")
+      .then(function () { el.disabled = false; showToast(on ? t("toast.lkmMfrOn") : t("toast.lkmMfrOff")); loadLkmStatus(); });
+  });
+  document.getElementById("modeLkmBtn").addEventListener("click", function () { document.getElementById("vbLkmBtn").click(); });
   document.getElementById("lkmAutoToggle").addEventListener("change", function () {
     var on = this.checked;
     ksuExec(on ? 'touch "' + VB_AUTO_PATH + '" && rm -f "' + VB_BOOT_PATH + '"' : 'rm -f "' + VB_AUTO_PATH + '"')
