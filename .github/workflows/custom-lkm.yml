@@ -24,11 +24,11 @@ on:
       kernel_source:
         description: "Kernel source: git URL, or a .tar.gz / .zip URL (blank = custom-lkm/build.conf)"
         type: string
-        default: ""
+        default: "https://github.com/Alvarengga17/valeryn_xiaomi_sm6115"
       kernel_ref:
         description: "Branch, tag or commit of that git repository (blank = build.conf, else its default branch)"
         type: string
-        default: ""
+        default: "android16-cip136"
       kernel_dir:
         description: "Folder inside the source with the kernel's top Makefile (blank = found automatically)"
         type: string
@@ -44,7 +44,7 @@ on:
       toolchain:
         description: "auto (from the phone's /proc/version), system-clang, system-gcc or clang-rNNNNNN"
         type: string
-        default: ""
+        default: "auto"
 
 permissions:
   contents: write
