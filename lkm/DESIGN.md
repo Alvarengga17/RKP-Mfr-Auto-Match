@@ -1,4 +1,4 @@
-# Duck-only RKP boot-state patch (LKM)
+# RKP boot-state patch for Duck Detector and picked apps (LKM)
 
 ## The problem
 
@@ -115,23 +115,38 @@ unchanged in every KMI from android12-5.10 to android17-6.18. A second slot
 firing in the same exception finds `bps_disabled` already set and does nothing,
 so a step is never armed twice (that would end in a stray `SIGTRAP`).
 
-### The Duck-only lock
+### Who gets the patch
 
-There is **no package or app-list module parameter**. The target is the
-compile-time constant `TARGET_PKG = "com.eltavine.duckdetector"` in
-`kernel/rkpvb.c`. The loader fills in `duck_uid` purely from that package (its
-line in `/data/system/packages.list`, else the owner of its data folder), and
-that uid is only a filter for which processes are worth arming. The authority is
-in the handler: before patching a process it reads that process's own `argv[0]`
-(`mm->arg_start`), which must be exactly `TARGET_PKG` — the 25 bytes **and** the
-NUL after them. Duck's own helper processes
-(`com.eltavine.duckdetector:ksu_timing`, `:srcu_timing`,
-`:zygisk_fd_detector`, its app zygote) share its uid but never match, and
-neither does a look-alike package that merely starts with the name (the first
-build compared only the first 25 bytes). An unconfirmed process is re-checked on
-each hit, since the zygote renames `argv[0]` only in `bindApplication`; a match
-is remembered as `Y`. A hand-edited `insmod` line with another uid therefore
-still cannot spoof `vb_state` for any app but Duck.
+**Duck Detector, always.** Its package is the compile-time constant
+`TARGET_PKG = "com.eltavine.duckdetector"` in `kernel/rkpvb.c` (and is
+hardcoded in the Zygisk module for the manufacturer spoof); the loader fills in
+`duck_uid` from it (its line in `/data/system/packages.list`, else the owner of
+its data folder). Nothing switches Duck off: the WebUI shows its switch on and
+greyed out.
+
+**Plus the apps picked in the WebUI** (Apps tab, switch at the top on *Boot
+state*), saved one package per line in `/data/adb/rkp_mfr_auto.vb_apps`. The
+loader turns the installed ones into `uid:package` pairs from `packages.list`
+and passes them in the `apps` parameter (`kernel/rkpvb_apps.h`, at most 32,
+root-only `0600`). The value is parsed whole or refused whole (a uid outside the
+app range, a package name with anything but letters, digits, `.` and `_`, more
+than 32), so a bad write leaves the list in use as it was. Writing the parameter
+while loaded (`rkpvb_lkm.sh sync`, which the WebUI runs after each change) swaps
+the list live: threads of apps taken off it are disarmed, and running processes
+of new ones are found and armed by the same scan a hot load does.
+
+The uids are only a filter for which processes are worth arming. The authority
+is in the handler: before patching a process it reads that process's own
+`argv[0]` (`mm->arg_start`). For Duck it must be exactly `TARGET_PKG` — the 25
+bytes **and** the NUL after them: Duck's own helper processes
+(`com.eltavine.duckdetector:ksu_timing`, `:srcu_timing`, `:zygisk_fd_detector`,
+its app zygote) share its uid but never match, and neither does a look-alike
+package that merely starts with the name. For a picked app it is the package, or
+the package followed by `:` for its own other processes. An unconfirmed process
+is re-checked on each hit, since the zygote renames `argv[0]` only in
+`bindApplication`; a match is remembered as `Y`. Every hit also re-checks that
+the process's app is still on the list, so an app taken off it is never patched
+again, even before its threads are disarmed.
 
 Processes are tracked as **(tgid, group leader's `start_time`)** in a 32-slot
 table with least-recently-seen eviction. Duck starts 4–5 processes with its uid
@@ -144,7 +159,7 @@ Duck pid can never inherit Duck's `Y`.
 
 | hook | purpose |
 |------|---------|
-| kprobe `commit_creds` | a zygote child (or USAP) took an app uid matching `duck_uid` from another uid: track the process, queue a task_work that arms the (main) thread before it runs more user code. A commit that keeps Duck's uid (every `execve()` of Duck's many shell helpers) is ignored |
+| kprobe `commit_creds` | a zygote child (or USAP) took a target's app uid (Duck's or a picked app's) from another uid: track the process, queue a task_work that arms the (main) thread before it runs more user code. A commit that keeps the uid (every `execve()` of Duck's many shell helpers) is ignored |
 | kprobe `wake_up_new_task` | a new thread (not a new process) of a tracked process: queue a task_work so it self-arms before it runs |
 | module init | hot load while Duck is already running: track every live process with Duck's appid and arm each of their threads (up to 512) |
 | arm time | dead armed entries are reaped here (process context), bounding memory without an exit hook; a thread is never armed twice |

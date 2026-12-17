@@ -10,7 +10,8 @@
 #                                      user is switched over: the old list and mode are backed up, the list is emptied
 #                                      (so the apps they had whitelisted still get their real manufacturer) and a notice
 #                                      for the WebUI is left. After that the user can pick Whitelist again; it is kept.
-# Kinds: exclude (the app list), mode (whitelist / blacklist), conf (settings: debug log).
+# Kinds: exclude (the app list), mode (whitelist / blacklist), conf (settings: debug log), vbapps (the apps picked for
+# the green boot state, Apps tab > Boot state).
 # Prints BK_RESULT=ok|same|recent|nofile|badname|missing|failed.
 ADB="${RKP_TEST_ADB:-/data/adb}"
 BK="$ADB/rkp_mfr_auto_backup"
@@ -22,6 +23,7 @@ path_of() {
     exclude) echo "$ADB/rkp_mfr_auto.exclude" ;;
     mode)    echo "$ADB/rkp_mfr_auto.mode" ;;
     conf)    echo "$ADB/rkp_mfr_auto.conf" ;;
+    vbapps)  echo "$ADB/rkp_mfr_auto.vb_apps" ;;
     *) return 1 ;;
   esac
 }
@@ -55,7 +57,7 @@ save() {
 
 summary() {
   case "$1" in
-    exclude) echo "$(grep -cE '^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$' "$2" 2>/dev/null)" ;;
+    exclude|vbapps) echo "$(grep -cE '^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$' "$2" 2>/dev/null)" ;;
     mode)    [ "$(head -n 1 "$2" 2>/dev/null)" = white ] && echo white || echo black ;;
     conf)    grep -q '^DEBUG_LOG=1' "$2" 2>/dev/null && echo debug1 || echo debug0 ;;
   esac
@@ -64,16 +66,16 @@ summary() {
 case "$1" in
   save) save "$2" "$3" ;;
   now)
-    for k in exclude mode conf; do r=$(save "$k" force); echo "$k: $r"; done ;;
+    for k in exclude mode conf vbapps; do r=$(save "$k" force); echo "$k: $r"; done ;;
   list)
-    for k in exclude mode conf; do
+    for k in exclude mode conf vbapps; do
       list_kind "$k" | while read -r f; do
         echo "BK=$k|$f|$(stat -c %Y "$BK/$f" 2>/dev/null)|$(summary "$k" "$BK/$f")"
       done
     done ;;
   restore)
     name="$2"
-    echo "$name" | grep -qE '^(exclude|mode|conf)\.[0-9]{8}-[0-9]{6}(-[0-9]+)?$' || { echo "BK_RESULT=badname"; exit 0; }
+    echo "$name" | grep -qE '^(exclude|mode|conf|vbapps)\.[0-9]{8}-[0-9]{6}(-[0-9]+)?$' || { echo "BK_RESULT=badname"; exit 0; }
     [ -f "$BK/$name" ] || { echo "BK_RESULT=missing"; exit 0; }
     k="${name%%.*}"; f=$(path_of "$k")
     save "$k" force >/dev/null
@@ -102,6 +104,6 @@ case "$1" in
     printf '%s\n' "${apps:-0}" > "$NOTE"; chmod 0644 "$NOTE" 2>/dev/null
     touch "$MARK"
     echo "MIGRATE_RESULT=migrated"; echo "MIGRATE_APPS=${apps:-0}" ;;
-  *) echo "usage: backup.sh save <exclude|mode|conf> [force] | now | list | restore <file> | migrate-black [first]"; exit 1 ;;
+  *) echo "usage: backup.sh save <exclude|mode|conf|vbapps> [force] | now | list | restore <file> | migrate-black [first]"; exit 1 ;;
 esac
 exit 0

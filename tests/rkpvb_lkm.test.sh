@@ -1,10 +1,11 @@
 #!/bin/sh
-# rkpvb_lkm.sh is the userspace side of the Duck-only RKP vb_state kernel object.
-# It must (1) refuse to run for anything but the hardcoded Duck package, (2) take
-# no package/app argument at all, and (3) report the right state when Duck is
-# missing, in test mode, or when no KMI object is present. The actual insmod and
-# the kernel patch are device-only; this exercises the script's decision logic
-# and the "Duck-only" invariant across the kernel, loader and Zygisk sources.
+# rkpvb_lkm.sh is the userspace side of the RKP vb_state kernel object. It must
+# (1) always cover the hardcoded Duck package, (2) add only the apps picked in the
+# WebUI (one package per line, nothing else rides along), (3) hand a changed list
+# to the loaded object live (sync), and (4) report the right state when nothing is
+# installed, in test mode, or when no KMI object is present. The actual insmod and
+# the kernel patch are device-only; this exercises the script's decision logic and
+# the targeting rules across the kernel, loader and Zygisk sources.
 cd "$(dirname "$0")/.."
 fail=0
 T=$(mktemp -d)
@@ -77,7 +78,7 @@ if grep -q 'rkpvb_lkm.sh" boot .*&' module/service.sh; then
 else
   echo "FAIL service.sh must run rkpvb_lkm.sh boot in the background"; fail=1
 fi
-for f in vb_lkm_auto vb_lkm_boot vb_lkm_guard; do
+for f in vb_lkm_auto vb_lkm_boot vb_lkm_guard vb_apps; do
   grep -q "/data/adb/rkp_mfr_auto.$f" module/uninstall.sh && echo "ok   uninstall removes $f" || { echo "FAIL uninstall must remove $f"; fail=1; }
 done
 
@@ -100,30 +101,62 @@ check "Duck present, no KMI -> no-kmi" "$out" "RKPVB_STATE=no-kmi"
 # --- status without the module loaded ----------------------------------------
 has "status off when not loaded" "$(RKPVB_TEST_PKGDIR="$T/duck" sh "$SH" status 2>&1)" "RKPVB_STATE=off"
 
-# --- the Duck-only lock ------------------------------------------------------
-# 1. the loader hardcodes the package and takes NO package/app argument
+# --- picked apps: the list file -> the object's apps parameter, and live sync ----------------------------------------
+# Duck is never in the parameter (duck_uid covers it); a picked app that is not installed, a line that is not a plain
+# package name and a look-alike of a picked one are left out; the uid comes from packages.list.
+A2="$T/adb2"; mkdir -p "$A2"
+printf '%s\n' "$PKG 10345 0 /data/user/0/$PKG default 3003" "com.bank.app 10400 0 /data/user/0/com.bank.app default 3003" \
+  "com.bank.app.fake 10401 0 /data/user/0/x default 3003" "org.other 10500 0 /data/user/0/org.other default 3003" > "$T/pk2.list"
+printf '%s\n' "$PKG" "com.bank.app" "com.bank.app;rm -rf /" "not.installed.app" "org.other" "" > "$A2/rkp_mfr_auto.vb_apps"
+out=$(RKPVB_TEST_ADB="$A2" RKPVB_TEST_PKGLIST="$T/pk2.list" RKPVB_TEST_PKGDIR="$T/absent" sh "$SH" status 2>&1)
+has "status counts the picked apps that are installed" "$out" "RKPVB_APPS=2"
+out=$(RKPVB_TEST_ADB="$A2" RKPVB_TEST_PKGLIST="$T/pk2.list" RKPVB_TEST_PKGDIR="$T/absent" sh "$SH" load 2>&1)
+check "Duck missing but apps picked: past no-duck (no KMI on this host)" "$out" "RKPVB_STATE=no-kmi"
+: > "$A2/rkp_mfr_auto.vb_apps"
+out=$(RKPVB_TEST_ADB="$A2" RKPVB_TEST_PKGLIST="$T/other.list" RKPVB_TEST_PKGDIR="$T/absent" sh "$SH" load 2>&1)
+check "no Duck and no picked app -> no-duck" "$out" "RKPVB_STATE=no-duck"
+# sync: not loaded -> nothing to do; loaded -> the list goes to the object's apps parameter
+printf '%s\n' "$PKG" "com.bank.app" "org.other" > "$A2/rkp_mfr_auto.vb_apps"
+check "sync while not loaded" "$(RKPVB_TEST_ADB="$A2" RKPVB_TEST_PKGLIST="$T/pk2.list" RKPVB_TEST_PROC_MODULES="$T/none" sh "$SH" sync 2>&1)" "RKPVB_SYNC=off"
+mkdir -p "$T/p2"; : > "$T/p2/apps"
+out=$(RKPVB_TEST_ADB="$A2" RKPVB_TEST_PKGLIST="$T/pk2.list" RKPVB_TEST_PROC_MODULES="$T/modules" RKPVB_TEST_PARAMS="$T/p2" sh "$SH" sync 2>&1)
+check "sync while loaded" "$out" "RKPVB_SYNC=ok"
+check "sync writes uid:package pairs, Duck left out" "$(cat "$T/p2/apps")" "10400:com.bank.app,10500:org.other"
+: > "$A2/rkp_mfr_auto.vb_apps"
+RKPVB_TEST_ADB="$A2" RKPVB_TEST_PKGLIST="$T/pk2.list" RKPVB_TEST_PROC_MODULES="$T/modules" RKPVB_TEST_PARAMS="$T/p2" sh "$SH" sync >/dev/null 2>&1
+check "an emptied list reaches the object too" "$(cat "$T/p2/apps")" ""
+grep -q 'rkp_mfr_auto.vb_apps' module/backup.sh && echo "ok   the picked apps are backed up" || { echo "FAIL backup.sh must keep the vb_apps list"; fail=1; }
+
+# --- who gets the patch ------------------------------------------------------
+# 1. the loader hardcodes Duck and takes no package argument: picked apps only come from the list file
 has "loader hardcodes the package" "$(cat "$SH")" "DUCK_PKG=\"$PKG\""
 if grep -qE 'DUCK_PKG=.*\$[0-9]|load\)[^)]*pkg=|--pkg|--package' "$SH"; then
   echo "FAIL loader must not accept a package argument"; fail=1
 else
   echo "ok   loader takes no package argument"
 fi
+grep -q 'case "$_p" in .*\*\[!A-Za-z0-9._\]\*' "$SH" && echo "ok   loader passes only plain package names" || { echo "FAIL loader must filter list lines to package names"; fail=1; }
 
-# 2. the kernel source hardcodes the same package and exposes no package param
+# 2. the kernel hardcodes Duck; the picked apps come only through the root-only apps parameter, parsed whole
 has "kernel hardcodes the package" "$(cat lkm/kernel/rkpvb.c)" "TARGET_PKG\[\] = \"$PKG\""
-if grep -qE 'module_param\([^,]*(pkg|package|app|target)' lkm/kernel/rkpvb.c; then
-  echo "FAIL kernel must not expose a package/app module_param"; fail=1
+grep -q 'module_param_cb(apps, &apps_ops, NULL, 0600)' lkm/kernel/rkpvb.c && echo "ok   apps parameter is root-only" || { echo "FAIL apps parameter must be 0600"; fail=1; }
+if grep -qE 'module_param\([^,]*(pkg|package|target)' lkm/kernel/rkpvb.c; then
+  echo "FAIL kernel must not take a package any other way"; fail=1
 else
-  echo "ok   kernel exposes no package/app module_param"
+  echo "ok   no other package parameter"
 fi
 
-# 2b. argv[0] must equal the package exactly: the NUL right after the name is checked, so Duck's own
-#     "com.eltavine.duckdetector:ksu_timing" helpers and look-alike packages do not pass
-if grep -q "buf\[sizeof(buf) - 1\] == '\\\\0'" lkm/kernel/rkpvb.c; then
-  echo "ok   kernel compares argv[0] exactly, terminator included"
+# 2b. argv[0] must equal the package exactly: the byte right after the name is checked, so Duck's own
+#     "com.eltavine.duckdetector:ksu_timing" helpers and look-alike packages do not pass; only a picked app's
+#     own ":process" names pass besides its main one
+if grep -q "return buf\[n\] == '\\\\0' || (other_procs && buf\[n\] == ':');" lkm/kernel/rkpvb.c \
+   && grep -q 'cmdline_matches(pkg, tgt > 0)' lkm/kernel/rkpvb.c; then
+  echo "ok   kernel compares argv[0] exactly, terminator included (Duck: main process only)"
 else
-  echo "FAIL kernel argv[0] check must include the terminating NUL"; fail=1
+  echo "FAIL kernel argv[0] check must include the byte after the name"; fail=1
 fi
+# 2b'. a hit in an app taken off the list is never patched
+grep -q 'its app was taken off the list' lkm/kernel/rkpvb.c && echo "ok   hits re-check the list" || { echo "FAIL hits must re-check the target list"; fail=1; }
 
 # 2c. arm64 does not step a thread past a breakpoint whose perf handler is not perf's default: every hit must go
 #     through rkpvb_step_over, or the hooked Duck thread re-hits i2d_ASN1_OCTET_STRING forever (the TEE scan "crash")
@@ -144,11 +177,11 @@ else
 fi
 grep -q 'untagged_addr(uaddr)' lkm/kernel/rkpvb.c && echo "ok   user range check untags the address" || { echo "FAIL user range check must untag"; fail=1; }
 
-# 2e. only a process that takes Duck's uid is tracked, not every exec of a helper that keeps it
-if grep -q 'appid_is_duck(new->uid) && !appid_is_duck(current_cred()->uid)' lkm/kernel/rkpvb.c; then
-  echo "ok   commit_creds tracks a process only when it takes Duck's uid"
+# 2e. only a process that takes a target's uid is tracked, not every exec of a helper that keeps it
+if grep -q 'is_target(new->uid) && !is_target(current_cred()->uid)' lkm/kernel/rkpvb.c; then
+  echo "ok   commit_creds tracks a process only when it takes a target's uid"
 else
-  echo "FAIL commit_creds must skip creds commits that keep Duck's uid (execve of helpers)"; fail=1
+  echo "FAIL commit_creds must skip creds commits that keep a target's uid (execve of helpers)"; fail=1
 fi
 
 # 3. the same package string is used in all three places (no drift)

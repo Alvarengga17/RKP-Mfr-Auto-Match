@@ -1,18 +1,21 @@
 #!/system/bin/sh
-# rkpvb_lkm.sh - load/unload the Duck-only RKP vb_state kernel object.
+# rkpvb_lkm.sh - load/unload the RKP vb_state kernel object (Duck Detector and
+# the apps picked in the WebUI).
 #
 # This is the whole userspace side of the LKM path. It does three things and
 # nothing else:
-#   1. resolve Duck Detector's uid - ONLY from the hardcoded package below, so
-#      there is no way to aim the module at another app from here;
+#   1. resolve the uids of the apps to patch: Duck Detector from the hardcoded
+#      package below (always), plus the apps picked in the WebUI (Apps tab, Boot
+#      state), listed one package per line in $VB_APPS;
 #   2. compute the runtime VA of i2d_ASN1_OCTET_STRING with the bundled helper
 #      (needs zygote64 to be up, i.e. run this after boot, not at post-fs-data);
 #   3. insmod the per-KMI object through maxsteeel/lkmloader (insmod fallback),
-#      passing bp_addr + duck_uid; or rmmod it.
+#      passing bp_addr + duck_uid + apps; or rmmod it. "sync" hands a changed
+#      list to the loaded object, which swaps it live.
 #
-# The kernel object itself also hardcodes the package and re-checks it from the
-# target's own argv[0] before patching, so a tampered load still cannot spoof
-# vb_state for anything but Duck (see lkm/kernel/rkpvb.c, "THE DUCK-ONLY LOCK").
+# The kernel object itself also hardcodes Duck's package and re-checks every
+# app's package from the process's own argv[0] before patching (see
+# lkm/kernel/rkpvb.c, "WHO GETS THE PATCH").
 #
 # Commands:
 #   kmi                 print the detected GKI KMI (android14-6.1, ...) or empty
@@ -21,7 +24,9 @@
 #   boot                load at boot (service.sh, only when the user turned it on):
 #                       retries, records the result, bootloop guard - see cmd_boot
 #   unload              rmmod the object
-#   status              RKPVB_* lines: KMI, ko, loaded, rewrites since load, uid, load at boot and its last result
+#   status              RKPVB_* lines: KMI, ko, loaded, rewrites since load, uid, picked apps, load at boot and
+#                       its last result
+#   sync                give the loaded object the current app list (live, no reload); nothing when not loaded
 #
 # Hot (un)load: load and unload may be run at any time after boot; the object
 # arms Duck's threads at once (and every new one) and a plain unload removes it
@@ -38,7 +43,7 @@ KODIR="$MODDIR/lkm/ko"
 LOADER="$MODDIR/lkm/lkmloader"
 HELPERDIR="$MODDIR/lkm/helper"
 
-# The one package this ever targets. No argument overrides it (see header).
+# Always patched; the app list only adds to it (see header).
 DUCK_PKG="com.eltavine.duckdetector"
 
 MODNAME="rkpvb"
@@ -48,6 +53,7 @@ ADB_DIR="${RKPVB_TEST_ADB:-/data/adb}"
 AUTOFLAG="$ADB_DIR/rkp_mfr_auto.vb_lkm_auto"     # load at every boot (the WebUI toggle)
 BOOTSTATE="$ADB_DIR/rkp_mfr_auto.vb_lkm_boot"    # the last boot attempt's result, for the WebUI
 GUARD="$ADB_DIR/rkp_mfr_auto.vb_lkm_guard"       # exists while a boot load is in flight
+VB_APPS="$ADB_DIR/rkp_mfr_auto.vb_apps"          # apps picked for the boot-state patch, one package per line
 
 detect_kmi() {
   _r=$(uname -r)
@@ -98,6 +104,28 @@ resolve_uid() {
   return 1
 }
 
+# The picked apps for the object's apps parameter: uid:package,... for each one that is installed, from
+# packages.list (readable before the first unlock, like Duck's uid). Duck is left out (the object covers it through
+# duck_uid); a line that is not a plain package name is skipped, so nothing else can ride along. At most 32.
+apps_param() {
+  _list="${RKPVB_TEST_PKGLIST:-/data/system/packages.list}"
+  [ -f "$VB_APPS" ] && [ -r "$_list" ] || return 0
+  _want=" "
+  while read -r _p _rest; do
+    case "$_p" in ''|"$DUCK_PKG"|*[!A-Za-z0-9._]*) continue ;; esac
+    _want="$_want$_p "
+  done < "$VB_APPS"
+  [ "$_want" = " " ] && return 0
+  _out=""; _n=0
+  while read -r _p _u _rest; do
+    case "$_want" in *" $_p "*) ;; *) continue ;; esac
+    case "$_u" in ''|*[!0-9]*) continue ;; esac
+    _out="$_out${_out:+,}$_u:$_p"; _n=$((_n + 1))
+    [ "$_n" -ge 32 ] && break
+  done < "$_list"
+  printf '%s' "$_out"
+}
+
 # Breakpoint VA from the helper (reads the 64-bit zygote's maps). Empty if it cannot.
 resolve_va() {
   [ -n "$RKPVB_TEST_VA" ] && { printf '%s' "$RKPVB_TEST_VA"; return; }
@@ -117,7 +145,9 @@ cmd_load() {
   if [ -n "$RKPVB_TEST" ]; then echo "RKPVB_STATE=test-skip"; return 0; fi
 
   _uid=$(resolve_uid)
-  if [ -z "$_uid" ]; then echo "RKPVB_STATE=no-duck"; return 1; fi
+  _apps=$(apps_param)
+  # nothing to patch: Duck is not installed and no picked app is
+  if [ -z "$_uid" ] && [ -z "$_apps" ]; then echo "RKPVB_STATE=no-duck"; return 1; fi
 
   _kmi=$(detect_kmi)
   if [ -z "$_kmi" ]; then echo "RKPVB_STATE=no-kmi"; return 1; fi
@@ -131,7 +161,12 @@ cmd_load() {
   # reload with fresh params if already in
   is_loaded && rmmod "$MODNAME" 2>/dev/null
 
-  _args="bp_addr=$_va duck_uid=$_uid debug=$_dbg"
+  _args="bp_addr=$_va duck_uid=${_uid:--1} debug=$_dbg"
+  # lkmloader passes at most ~1000 bytes of parameters: a long list loads with the entries that fit, and the whole
+  # list follows through the parameter file right after the load (as sync does)
+  _first=$_apps
+  while [ "${#_first}" -gt 900 ]; do _first=${_first%,*}; done
+  [ -n "$_first" ] && _args="$_args apps=$_first"
   if [ -x "$LOADER" ] && "$LOADER" "$_ko" $_args >/dev/null 2>&1 && is_loaded; then
     echo "RKPVB_STATE=loaded"
   elif insmod "$_ko" $_args 2>/dev/null && is_loaded; then
@@ -140,8 +175,25 @@ cmd_load() {
     echo "RKPVB_STATE=load-failed"
     return 1
   fi
-  echo "RKPVB_UID=$_uid"
+  [ "$_first" != "$_apps" ] && printf '%s\n' "$_apps" > "$PARAMS/apps" 2>/dev/null
+  echo "RKPVB_UID=${_uid:-none}"
   echo "RKPVB_VA=$_va"
+}
+
+# sync: the WebUI runs this after the app list changed. The loaded object swaps its list live (new apps armed at
+# once, removed ones disarmed). An object from before the app list has no apps parameter: it is reloaded instead.
+cmd_sync() {
+  if ! is_loaded; then echo "RKPVB_SYNC=off"; return 0; fi
+  if [ ! -e "$PARAMS/apps" ]; then
+    _st=$(cmd_load 0 | sed -n 's/^RKPVB_STATE=//p' | head -n 1)
+    case "$_st" in loaded*) echo "RKPVB_SYNC=reloaded" ;; *) echo "RKPVB_SYNC=failed"; return 1 ;; esac
+    return 0
+  fi
+  if printf '%s\n' "$(apps_param)" > "$PARAMS/apps" 2>/dev/null; then
+    echo "RKPVB_SYNC=ok"
+  else
+    echo "RKPVB_SYNC=failed"; return 1
+  fi
 }
 
 # Load at boot. service.sh runs this in the background only when $AUTOFLAG exists.
@@ -212,6 +264,10 @@ cmd_status() {
   fi
   if [ -n "$RKPVB_TEST" ]; then echo "RKPVB_STATE=test"; return 0; fi
   _uid=$(resolve_uid); echo "RKPVB_UID=${_uid:-none}"
+  # picked apps that are installed (Duck not counted)
+  _apps=$(apps_param); _n=0
+  [ -n "$_apps" ] && _n=$(printf '%s' "$_apps" | tr ',' '\n' | grep -c .)
+  echo "RKPVB_APPS=$_n"
   if is_loaded; then
     echo "RKPVB_STATE=loaded"
     # rewrites Duck got since load (absent on objects older than this counter)
@@ -228,6 +284,7 @@ case "$1" in
   boot)   cmd_boot ;;
   unload) cmd_unload ;;
   status) cmd_status ;;
-  *) echo "usage: rkpvb_lkm.sh kmi|va|load [debug]|boot|unload|status" >&2; exit 2 ;;
+  sync)   cmd_sync ;;
+  *) echo "usage: rkpvb_lkm.sh kmi|va|load [debug]|boot|unload|status|sync" >&2; exit 2 ;;
 esac
 exit 0

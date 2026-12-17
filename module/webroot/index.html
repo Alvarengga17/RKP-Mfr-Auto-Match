@@ -970,6 +970,17 @@
     <section id="tab-apps" class="tab-panel">
       <div class="card">
         <div class="card-title" id="appsTitle" data-i18n="apps.cardTitle.black">App Blacklist (Kept Spoofed)</div>
+        <!-- what the switches in the list set: the manufacturer spoof, or the green boot state (kernel patch) -->
+        <div class="theme-grid" id="layerGrid" role="group" aria-label="What the switches set" style="margin:0 0 10px;">
+          <button type="button" class="theme-opt active" data-layer-choice="mfr"><span data-i18n="apps.layer.mfr">Manufacturer</span></button>
+          <button type="button" class="theme-opt" data-layer-choice="vb"><span data-i18n="apps.layer.vb">Boot state</span></button>
+        </div>
+        <div id="vbAppsBox" style="display:none;">
+          <div class="setting-desc" style="margin-bottom:6px;" data-i18n="apps.vb.desc">Turn on an app to make it read a green RKP boot state, as Duck Detector (always on) does. The kernel patch changes only what that app reads, in its own process: the real boot state and every other app stay as they are.</div>
+          <div class="setting-desc" id="vbAppsState" style="margin-bottom:6px;"></div>
+          <div style="margin-bottom:10px;"><button type="button" class="btn-chip" id="vbAppsLkmBtn" data-i18n="lkm.manage">Kernel patch settings</button></div>
+        </div>
+        <div id="mfrOnlyTop">
         <div id="appsWarn" class="sb-card" style="display:none;" role="alert">
           <div class="sb-title" data-i18n="apps.warn.title">Changing these settings can break apps</div>
           <div class="sb-body" data-i18n="apps.warn.body">Turning an app on or off, or switching between Blacklist and Whitelist, re-routes attestation and restarts the keystore path for the apps you change. Some apps — banking and wallet apps, Google Messages RCS, and attestation checkers like Key Attestation — can stop working or sign you out until you reopen or reinstall them. Change as few apps as you need, and if one breaks afterwards, see the Troubleshooting guide (reinstalling the app usually fixes it).</div>
@@ -987,6 +998,7 @@
         <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:10px;">
           <button type="button" class="btn-chip primary" id="restartAppsBtn" data-i18n="btn.restartApps" disabled>Force Stop &amp; Clear Cache</button>
           <span id="restartAppsHint" class="setting-desc" style="margin:0;" data-i18n="apps.restartHint.black">Change a blacklist toggle to enable.</span>
+        </div>
         </div>
         <input type="search" id="appSearch" class="search-input" placeholder="Search app name or package..." data-i18n-placeholder="apps.search" />
         <div class="filter-row">
@@ -1006,7 +1018,7 @@
           <button type="button" id="appSortDirBtn" class="sort-dir-btn" aria-label="Toggle sort order">↑</button>
         </div>
         <div id="whitelistContainer" class="app-list"></div>
-        <div class="manual-add">
+        <div class="manual-add" id="manualAddBox">
           <div class="setting-title" data-i18n="apps.manual.title">Add an app that isn't installed yet</div>
           <div class="setting-desc" data-i18n="apps.manual.desc">Type its package name. It is switched on in this list right away and takes effect as soon as the app is installed. Installed apps: just use their switch above.</div>
           <div class="manual-row">
@@ -1025,7 +1037,7 @@
       </div>
 
       <div class="card" id="lkmCard">
-        <div class="card-title" data-i18n="lkm.title">Green the boot state for Duck only (kernel)</div>
+        <div class="card-title" data-i18n="lkm.title">Green boot state for Duck and picked apps (kernel)</div>
         <div class="setting-desc" data-i18n="lkm.desc"></div>
         <div class="setting-desc" id="lkmNotNeeded" style="display:none;margin-top:8px;" data-i18n="lkm.notNeeded">Your keybox's RKP certificate records green, or no boot state: Duck has nothing to warn about, so this is not needed.</div>
         <div class="kv-row" style="margin-top:8px;">
@@ -1035,6 +1047,10 @@
         <div class="kv-row" id="lkmBootRow" style="display:none;">
           <span class="kv-key" data-i18n="lkm.boot">At last boot</span>
           <span class="kv-val" id="lkmBoot">-</span>
+        </div>
+        <div class="kv-row">
+          <span class="kv-key" data-i18n="lkm.apps">Apps</span>
+          <span class="kv-val"><span id="lkmApps">Duck</span> <button type="button" class="btn-chip" id="lkmPickBtn" style="margin-left:6px;" data-i18n="lkm.pick">Pick apps</button></span>
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:8px;margin:10px 0;">
           <button type="button" class="btn-chip primary" id="lkmLoadBtn" data-i18n="lkm.load">Load now</button>
@@ -1284,13 +1300,20 @@
   window.addEventListener("unhandledrejection", function (e) { noteErr("promise: " + String((e && e.reason && (e.reason.message || e.reason)) || "?")); });
 
   var SCRIPT_PATH = "/data/adb/modules/rkp_mfr_auto/post-fs-data.sh";
-  var RKPVB_SH = "/data/adb/modules/rkp_mfr_auto/rkpvb_lkm.sh";       // Duck-only boot-state LKM loader
+  var RKPVB_SH = "/data/adb/modules/rkp_mfr_auto/rkpvb_lkm.sh";       // boot-state LKM loader (Duck + picked apps)
   var VB_AUTO_PATH = "/data/adb/rkp_mfr_auto.vb_lkm_auto";            // opt-in auto-load at boot
   var VB_BOOT_PATH = "/data/adb/rkp_mfr_auto.vb_lkm_boot";            // result of the last boot load
   var CONF_PATH = "/data/adb/rkp_mfr_auto.conf";
   var DEV_FLAG = "/data/adb/rkp_mfr_auto.dev";   // the developer option: until=<epoch seconds> or until=forever
   var EXCLUDE_PATH = "/data/adb/rkp_mfr_auto.exclude";
   var PKG_RE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/;
+  // Apps picked for the green boot state (kernel patch), one package per line; Duck Detector is always on and never
+  // listed. The Apps tab's layer switch decides whether the list's switches set this or the manufacturer spoof.
+  var VB_APPS_PATH = "/data/adb/rkp_mfr_auto.vb_apps";
+  var DUCK_PKG = "com.eltavine.duckdetector";
+  var vbApps = {};
+  var appLayer = "mfr";
+  try { if (localStorage.getItem("rkpAppLayer") === "vb") appLayer = "vb"; } catch (e) {}
   var CAM_AUTO_PATH = "/data/adb/rkp_mfr_auto.cam_auto";
   var camPkgs = {};
   var MODE_PATH = "/data/adb/rkp_mfr_auto.mode";
@@ -1513,12 +1536,16 @@
       "kv.rkpVb": "RKP map[8] boot state",
       "vb.none": "not recorded",
       "vb.forDuck": "for Duck",
+      "vb.forDuckApps": "for Duck + {n} app(s)",
       "vb.hidden": "hidden",
-      "vb.spoofed": "Real boot state: {real}. Duck Detector sees {seen}: the kernel patch rewrites it in Duck's process only, {n}× since it loaded. The real value and every other app are unchanged.",
-      "vb.spoofedWait": "Real boot state: {real}. The kernel patch is loaded and Duck Detector will see {seen} the next time it reads the certificate (open Duck or scan again). The real value and every other app are unchanged.",
-      "vb.note": "This keybox's RKP certificate records the boot state \"{state}\". Google's RKP server signed it in when the phone this key came from was provisioned. Duck Detector checks that signature and, since its 16 Dec 2026 update, warns \"RKP verified boot\" for anything but green. The signed value cannot be changed, so a keybox whose RKP certificate records green, or no boot state, is the clean fix; the kernel patch (Settings) only changes what Duck reads, in Duck's process.",
-      "lkm.title": "Green the boot state for Duck only (kernel)",
-      "lkm.desc": "A kernel object sets a CPU hardware breakpoint on Duck Detector's threads alone and rewrites the boot state it reads to \"green\" — no code or GOT bytes change, so Duck's hook scans see nothing. It is locked to Duck Detector and cannot be aimed at any other app or change the real device state. Build the module first (CI) so the kernel object for your device is bundled.",
+      "vb.spoofed": "Real boot state: {real}. Duck Detector and the apps you picked see {seen}: the kernel patch rewrites it in their own processes only, {n}× since it loaded. The real value and every other app are unchanged.",
+      "vb.spoofedWait": "Real boot state: {real}. The kernel patch is loaded and Duck Detector and the apps you picked will see {seen} the next time they read the certificate (open them or scan again). The real value and every other app are unchanged.",
+      "vb.note": "This keybox's RKP certificate records the boot state \"{state}\". Google's RKP server signed it in when the phone this key came from was provisioned. Duck Detector checks that signature and, since its 16 Dec 2026 update, warns \"RKP verified boot\" for anything but green. The signed value cannot be changed, so a keybox whose RKP certificate records green, or no boot state, is the clean fix; the kernel patch (Settings) only changes what Duck and the apps you pick read, in their own processes.",
+      "lkm.title": "Green boot state for Duck and picked apps (kernel)",
+      "lkm.desc": "A kernel object sets a CPU hardware breakpoint on the threads of Duck Detector and of the apps you pick (Apps tab, Boot state), and rewrites the boot state they read to \"green\" — no code or GOT bytes change, so hook scans see nothing. Duck Detector always gets it. The real device state and every other app are never changed.",
+      "lkm.apps": "Apps",
+      "lkm.appsVal": "Duck + {n}",
+      "lkm.pick": "Pick apps",
       "lkm.status": "Kernel patch",
       "lkm.load": "Load now",
       "lkm.unload": "Unload",
@@ -1527,10 +1554,10 @@
       "lkm.boot": "At last boot",
       "lkm.manage": "Kernel patch settings",
       "lkm.notNeeded": "Your keybox's RKP certificate records green, or no boot state: Duck has nothing to warn about, so this is not needed.",
-      "lkm.st.loaded": "loaded (Duck-only, kernel breakpoint)",
-      "lkm.st.loadedInsmod": "loaded via insmod (Duck-only)",
+      "lkm.st.loaded": "loaded (kernel breakpoint)",
+      "lkm.st.loadedInsmod": "loaded via insmod",
       "lkm.st.off": "not loaded",
-      "lkm.st.noDuck": "Duck Detector is not installed",
+      "lkm.st.noDuck": "Duck Detector is not installed and no picked app is",
       "lkm.st.noKmi": "could not detect this kernel's KMI",
       "lkm.st.noKo": "no kernel object for this device — build in CI",
       "lkm.st.noVa": "could not read the breakpoint address (is the phone booted?)",
@@ -1538,7 +1565,20 @@
       "lkm.st.pending": "still loading (retries for about a minute)",
       "lkm.st.bootGuard": "skipped: the previous boot died while loading it, so load at boot was turned off",
       "lkm.st.none": "not tried yet — reboot to try",
-      "toast.lkmLoaded": "Boot-state patch loaded for Duck",
+      "toast.lkmLoaded": "Boot-state patch loaded",
+      "toast.vbApplied": "Boot state: applied",
+      "toast.vbSavedOff": "Saved: applies when the kernel patch loads",
+      "toast.vbFailed": "Could not apply the boot-state app list",
+      "apps.layer.mfr": "Manufacturer",
+      "apps.layer.vb": "Boot state",
+      "apps.vb.title": "Green boot state (kernel patch)",
+      "apps.vb.desc": "Turn on an app to make it read a green RKP boot state, as Duck Detector (always on) does. The kernel patch changes only what that app reads, in its own process: the real boot state and every other app stay as they are.",
+      "apps.vb.live": "Kernel patch loaded: a change applies at once (reopen the app to have it check again).",
+      "apps.vb.off": "Kernel patch not loaded: your picks apply when it loads.",
+      "apps.vb.noKo": "This kernel has no kernel patch yet, so the picks do nothing for now.",
+      "apps.vbLocked": "Duck Detector always gets the green boot state; it can't be turned off.",
+      "apps.count.vb": "{n} installed ({v} turned on, plus Duck)",
+      "apps.sort.vb": "Sort: Turned on",
       "toast.lkmUnloaded": "Boot-state patch unloaded",
       "toast.lkmAuto": "Load at boot turned on",
       "toast.lkmAutoOff": "Load at boot turned off",
@@ -1643,6 +1683,7 @@
       "bk.kind.exclude": "App list",
       "bk.kind.mode": "List mode",
       "bk.kind.conf": "Settings",
+      "bk.kind.vbapps": "Boot-state apps",
       "bk.apps": "{n} app(s)",
       "bk.debugOn": "Debug log on",
       "bk.debugOff": "Debug log off",
@@ -1651,6 +1692,7 @@
       "bk.restored.exclude": "App list restored. Apps use it from their next start (no reboot needed).",
       "bk.restored.mode": "List mode restored. Apps use it from their next start.",
       "bk.restored.conf": "Settings restored.",
+      "bk.restored.vbapps": "Boot-state app list restored and handed to the kernel patch.",
       "bk.failed": "Could not restore ({why})",
       "bk.nowDone": "Backed up.",
       "bk.nowSame": "Nothing changed since the last backup.",
@@ -1864,12 +1906,16 @@
       "kv.rkpVb": "RKP map[8] 启动状态",
       "vb.none": "未记录",
       "vb.forDuck": "仅 Duck",
+      "vb.forDuckApps": "Duck 及 {n} 个应用",
       "vb.hidden": "已隐藏",
-      "vb.spoofed": "真实启动状态：{real}。Duck Detector 看到的是 {seen}：内核补丁仅在 Duck 进程内改写它，加载以来已改写 {n} 次。真实值和其他所有应用都不受影响。",
-      "vb.spoofedWait": "真实启动状态：{real}。内核补丁已加载，Duck Detector 下次读取证书时（打开 Duck 或重新扫描）将看到 {seen}。真实值和其他所有应用都不受影响。",
-      "vb.note": "此密钥库的 RKP 证书记录的启动状态为“{state}”。这是该密钥所属手机在配置时由 Google 的 RKP 服务器签入证书的。Duck Detector 会校验该签名，并自 2026 年 12 月 16 日的更新起，对非 green 的值显示“RKP verified boot”警告。已签名的值无法被修改，记录为 green（或未记录启动状态）的密钥库才是干净的解决方案；内核补丁（设置）只改变 Duck 进程内读到的值。",
-      "lkm.title": "仅为 Duck 伪装启动状态（内核）",
-      "lkm.desc": "内核模块仅在 Duck Detector 的线程上设置 CPU 硬件断点，把它读到的启动状态改写为“green”——不改动任何代码或 GOT 字节，因此 Duck 的 hook 扫描无法发现。它被锁定到 Duck Detector，无法指向其他应用，也不改变设备的真实状态。请先通过 CI 构建模块，使适配你设备的内核对象被打包进来。",
+      "vb.spoofed": "真实启动状态：{real}。Duck Detector 及你选择的应用看到的是 {seen}：内核补丁仅在它们自己的进程内改写它，加载以来已改写 {n} 次。真实值和其他所有应用都不受影响。",
+      "vb.spoofedWait": "真实启动状态：{real}。内核补丁已加载，Duck Detector 及你选择的应用下次读取证书时（打开它们或重新扫描）将看到 {seen}。真实值和其他所有应用都不受影响。",
+      "vb.note": "此密钥库的 RKP 证书记录的启动状态为“{state}”。这是该密钥所属手机在配置时由 Google 的 RKP 服务器签入证书的。Duck Detector 会校验该签名，并自 2026 年 12 月 16 日的更新起，对非 green 的值显示“RKP verified boot”警告。已签名的值无法被修改，记录为 green（或未记录启动状态）的密钥库才是干净的解决方案；内核补丁（设置）只改变 Duck 及你选择的应用在自身进程内读到的值。",
+      "lkm.title": "为 Duck 及所选应用伪装启动状态（内核）",
+      "lkm.desc": "内核模块在 Duck Detector 及你选择的应用（应用页，启动状态）的线程上设置 CPU 硬件断点，把它们读到的启动状态改写为“green”——不改动任何代码或 GOT 字节，因此 hook 扫描无法发现。Duck Detector 始终包含在内。设备的真实状态和其他所有应用都不会被改变。",
+      "lkm.apps": "应用",
+      "lkm.appsVal": "Duck + {n}",
+      "lkm.pick": "选择应用",
       "lkm.status": "内核补丁",
       "lkm.load": "立即加载",
       "lkm.unload": "卸载",
@@ -1878,10 +1924,10 @@
       "lkm.boot": "上次开机",
       "lkm.manage": "内核补丁设置",
       "lkm.notNeeded": "你的密钥库 RKP 证书记录为 green，或未记录启动状态：Duck 不会因此警告，因此无需此功能。",
-      "lkm.st.loaded": "已加载（仅 Duck，内核断点）",
-      "lkm.st.loadedInsmod": "已通过 insmod 加载（仅 Duck）",
+      "lkm.st.loaded": "已加载（内核断点）",
+      "lkm.st.loadedInsmod": "已通过 insmod 加载",
       "lkm.st.off": "未加载",
-      "lkm.st.noDuck": "未安装 Duck Detector",
+      "lkm.st.noDuck": "未安装 Duck Detector，所选应用也均未安装",
       "lkm.st.noKmi": "无法识别此内核的 KMI",
       "lkm.st.noKo": "没有适配此设备的内核对象——请在 CI 构建",
       "lkm.st.noVa": "无法读取断点地址（手机是否已开机完成？）",
@@ -1889,7 +1935,20 @@
       "lkm.st.pending": "仍在加载（约一分钟内重试）",
       "lkm.st.bootGuard": "已跳过：上次开机在加载时崩溃，因此已关闭开机加载",
       "lkm.st.none": "尚未尝试——重启后生效",
-      "toast.lkmLoaded": "已为 Duck 加载启动状态补丁",
+      "toast.lkmLoaded": "已加载启动状态补丁",
+      "toast.vbApplied": "启动状态：已应用",
+      "toast.vbSavedOff": "已保存：内核补丁加载后生效",
+      "toast.vbFailed": "无法应用启动状态应用列表",
+      "apps.layer.mfr": "厂商",
+      "apps.layer.vb": "启动状态",
+      "apps.vb.title": "绿色启动状态（内核补丁）",
+      "apps.vb.desc": "开启某个应用后，它读到的 RKP 启动状态为 green，与 Duck Detector（始终开启）相同。内核补丁只改变该应用在自身进程中读到的值：真实启动状态和其他所有应用都保持原样。",
+      "apps.vb.live": "内核补丁已加载：更改立即生效（重新打开应用即可重新检测）。",
+      "apps.vb.off": "内核补丁未加载：你的选择会在它加载时生效。",
+      "apps.vb.noKo": "此内核暂无内核补丁，因此这些选择目前不起作用。",
+      "apps.vbLocked": "Duck Detector 始终获得绿色启动状态，无法关闭。",
+      "apps.count.vb": "已安装 {n} 个（已开启 {v} 个，另加 Duck）",
+      "apps.sort.vb": "排序：已开启优先",
       "toast.lkmUnloaded": "已卸载启动状态补丁",
       "toast.lkmAuto": "已开启开机加载",
       "toast.lkmAutoOff": "已关闭开机加载",
@@ -1994,6 +2053,7 @@
       "bk.kind.exclude": "应用列表",
       "bk.kind.mode": "列表模式",
       "bk.kind.conf": "设置",
+      "bk.kind.vbapps": "启动状态应用",
       "bk.apps": "{n} 个应用",
       "bk.debugOn": "调试日志开启",
       "bk.debugOff": "调试日志关闭",
@@ -2002,6 +2062,7 @@
       "bk.restored.exclude": "应用列表已恢复。应用下次启动时生效（无需重启）。",
       "bk.restored.mode": "列表模式已恢复。应用下次启动时生效。",
       "bk.restored.conf": "设置已恢复。",
+      "bk.restored.vbapps": "启动状态应用列表已恢复并交给内核补丁。",
       "bk.failed": "无法恢复（{why}）",
       "bk.nowDone": "已备份。",
       "bk.nowSame": "自上次备份以来没有变化。",
@@ -2197,6 +2258,7 @@
       loadInstalledApps();
     }
     if (target === "settings") { loadBackups(); loadLkmStatus(); }
+    if (target === "apps" && appLayer === "vb") loadLkmStatus();
   }
 
   function applyTheme(theme, notify) {
@@ -2620,12 +2682,19 @@
     if (el) el.setAttribute("data-i18n", key);
   }
   function renderAppsMode() {
-    var black = listMode === "black";
-    setI18nKey("appsTitle", black ? "apps.cardTitle.black" : "apps.cardTitle");
+    var black = listMode === "black", vb = appLayer === "vb";
+    setI18nKey("appsTitle", vb ? "apps.vb.title" : black ? "apps.cardTitle.black" : "apps.cardTitle");
     setI18nKey("appsDesc", black ? "apps.desc.black" : "apps.desc");
     setI18nKey("modeDesc", black ? "apps.mode.descBlack" : "apps.mode.descWhite");
     setI18nKey("restartAppsHint", black ? "apps.restartHint.black" : "apps.restartHint");
-    setI18nKey("sortListedOpt", black ? "apps.sort.blacklisted" : "apps.sort.whitelisted");
+    setI18nKey("sortListedOpt", vb ? "apps.sort.vb" : black ? "apps.sort.blacklisted" : "apps.sort.whitelisted");
+    // the Boot state layer has no list mode, restart button or manual add: its picks apply live through the kernel
+    document.getElementById("mfrOnlyTop").style.display = vb ? "none" : "";
+    document.getElementById("manualAddBox").style.display = vb ? "none" : "";
+    document.getElementById("vbAppsBox").style.display = vb ? "" : "none";
+    var lb = document.querySelectorAll("[data-layer-choice]");
+    for (var j = 0; j < lb.length; j++) lb[j].classList.toggle("active", lb[j].getAttribute("data-layer-choice") === appLayer);
+    if (vb) renderVbAppsState();
     var btns = document.querySelectorAll("[data-mode-choice]");
     for (var i = 0; i < btns.length; i++) {
       btns[i].classList.toggle("active", btns[i].getAttribute("data-mode-choice") === listMode);
@@ -2657,6 +2726,8 @@
 
   function appTitle(a) { return appLabels[a.pkg] || a.pkg; }
   function byTitle(a, b) { return appTitle(a).localeCompare(appTitle(b)) || a.pkg.localeCompare(b.pkg); }
+  // whether an app's switch is on in the layer shown (manufacturer list or boot-state picks)
+  function appOn(a) { return appLayer === "vb" ? !!vbApps[a.pkg] : a.excluded; }
   function sortAppItems(list) {
     var dir = appSortAsc ? 1 : -1;
     return list.slice().sort(function (a, b) {
@@ -2664,7 +2735,8 @@
       var ad = isDetector(a.pkg), bd = isDetector(b.pkg);
       if (ad !== bd) return ad ? -1 : 1;
       if (appSortKey === "whitelisted") {
-        if (a.excluded !== b.excluded) return (a.excluded ? -1 : 1) * dir;
+        var ao = appOn(a), bo = appOn(b);
+        if (ao !== bo) return (ao ? -1 : 1) * dir;
         return byTitle(a, b);
       }
       if (appSortKey === "install") {
@@ -2736,7 +2808,7 @@
     var listP = ksuExec(runScriptCmd(showSys ? "--list-apps all" : "--list-apps"));
     // the list file, then the Pixel Camera packages the module found (rkp_mfr_auto.cam_auto: only on a real Pixel or a
     // Pixel based ROM, checked at boot). --list-apps leaves those out, and so must the "not installed" entries below.
-    var fileP = ksuExec('cat "' + EXCLUDE_PATH + '" 2>/dev/null; echo "@@CAM"; cat "' + CAM_AUTO_PATH + '" 2>/dev/null; echo "@@PROT"; cat "' + PROTECTED_PATH + '" 2>/dev/null');
+    var fileP = ksuExec('cat "' + EXCLUDE_PATH + '" 2>/dev/null; echo "@@CAM"; cat "' + CAM_AUTO_PATH + '" 2>/dev/null; echo "@@PROT"; cat "' + PROTECTED_PATH + '" 2>/dev/null; echo "@@VB"; cat "' + VB_APPS_PATH + '" 2>/dev/null');
     return Promise.all([listP, fileP]).then(function (rr) {
       var res = rr[0];
       if (res.errno !== 0 && !res.stdout) {
@@ -2760,7 +2832,11 @@
       var seen = {};
       installedApps.forEach(function (a) { seen[a.pkg] = true; });
       var secAll = String(rr[1].stdout || "");
-      var secProt = "", secCam = "";
+      var secProt = "", secCam = "", secVb = "";
+      var pVb = secAll.indexOf("@@VB");
+      if (pVb >= 0) { secVb = secAll.slice(pVb + 4); secAll = secAll.slice(0, pVb); }
+      vbApps = {};
+      secVb.split("\n").forEach(function (l) { var c = l.replace(/\r/g, "").trim(); if (PKG_RE.test(c) && c !== DUCK_PKG) vbApps[c] = true; });
       var pProt = secAll.indexOf("@@PROT");
       if (pProt >= 0) { secProt = secAll.slice(pProt + 6); secAll = secAll.slice(0, pProt); }
       var pCam = secAll.indexOf("@@CAM");
@@ -2809,11 +2885,15 @@
       return !q || a.pkg.toLowerCase().indexOf(q) >= 0 || (appLabels[a.pkg] || "").toLowerCase().indexOf(q) >= 0;
     }));
 
-    var excludedCount = 0;
+    var vbl = appLayer === "vb";
+    var excludedCount = 0, vbCount = 0;
     for (var i = 0; i < installedApps.length; i++) {
       if (installedApps[i].excluded && !isAlwaysHandled(installedApps[i].pkg)) excludedCount++;
+      if (vbApps[installedApps[i].pkg] && !installedApps[i].missing) vbCount++;
     }
-    countEl.textContent = t(listMode === "black" ? "apps.count.black" : "apps.count", { n: filtered.filter(function (a) { return !a.missing; }).length, e: excludedCount });
+    var shown = filtered.filter(function (a) { return !a.missing; }).length;
+    countEl.textContent = vbl ? t("apps.count.vb", { n: shown, v: vbCount })
+      : t(listMode === "black" ? "apps.count.black" : "apps.count", { n: shown, e: excludedCount });
 
     if (filtered.length === 0) {
       container.innerHTML = '<div class="setting-desc">' + escapeHtml(t("apps.noMatch")) + "</div>";
@@ -2827,20 +2907,42 @@
         : det ? '<span class="pill info">' + escapeHtml(t("common.detector")) + "</span>"
         : a.type === "sys" ? '<span class="pill info">' + escapeHtml(t("common.system")) + "</span>" : "";
       // a detector is always spoofed: its toggle is locked (disabled) and set to the spoofed position for the mode
-      // (on in Blacklist = kept spoofed, off in Whitelist = not kept real), whatever a stale list entry said.
-      var checked = det ? (listMode === "black") : a.excluded;
+      // (on in Blacklist = kept spoofed, off in Whitelist = not kept real), whatever a stale list entry said. In the
+      // Boot state layer Duck is always on too: locked and on.
+      var checked = vbl ? (det || !!vbApps[a.pkg]) : det ? (listMode === "black") : a.excluded;
       var label = appLabels[a.pkg] || "";
       html += '<div class="app-item">' + appIconHtml(a.pkg, a.missing) + '<div class="app-info">' +
         (label && label !== a.pkg
           ? '<div class="app-name">' + escapeHtml(label) + '</div><div class="app-pkg">' + escapeHtml(a.pkg) + "</div>"
           : '<div class="app-pkg" style="color:var(--text);font-size:12px;">' + escapeHtml(a.pkg) + "</div>") +
         (badge ? '<div style="margin-top:4px;">' + badge + "</div>" : "") +
-        '</div><label class="switch"' + (det ? ' title="' + escapeHtml(t("apps.detectorLocked")) + '"' : "") +
-        '><input type="checkbox" class="wl-toggle" data-pkg="' + escapeHtml(a.pkg) + '"' +
+        '</div><label class="switch"' + (det ? ' title="' + escapeHtml(t(vbl ? "apps.vbLocked" : "apps.detectorLocked")) + '"' : "") +
+        '><input type="checkbox" class="' + (vbl ? "vb-toggle" : "wl-toggle") + '" data-pkg="' + escapeHtml(a.pkg) + '"' +
         (checked ? " checked" : "") + (det ? " disabled" : "") + " />" +
         '<span class="slider"></span></label></div>';
     });
     container.innerHTML = html;
+  }
+
+  // The boot-state picks: written to the list file, then handed to the loaded kernel object, which swaps them in live
+  // (sync). Not loaded: the file is read at its next load.
+  function saveVbApps() {
+    var list = Object.keys(vbApps).filter(function (p) { return PKG_RE.test(p) && p !== DUCK_PKG; }).sort();
+    var payload = list.join("\\n") + (list.length ? "\\n" : "");
+    return ksuExec(bkSave("vbapps") + 'printf \'' + payload + '\' > "' + VB_APPS_PATH + '" && chmod 0644 "' + VB_APPS_PATH +
+      '" 2>/dev/null && sh ' + RKPVB_SH + " sync").then(function (res) {
+      var out = String(res.stdout || "");
+      if (/RKPVB_SYNC=(ok|reloaded)/.test(out)) showToast(t("toast.vbApplied"));
+      else if (/RKPVB_SYNC=off/.test(out)) showToast(t("toast.vbSavedOff"));
+      else showToast(t("toast.vbFailed"), 0, "RKP-08");
+      renderWhitelist();
+      loadLkmStatus();
+    });
+  }
+  function renderVbAppsState() {
+    var el = dyn(document.getElementById("vbAppsState")), st = lkmSt.STATE || "";
+    el.textContent = /^loaded/.test(st) ? t("apps.vb.live")
+      : (st === "no-kmi" || st === "no-ko") ? t("apps.vb.noKo") : t("apps.vb.off");
   }
 
   function saveExcludeList() {
@@ -3609,7 +3711,7 @@
     catch (e) { return d.toISOString().slice(0, 16).replace("T", " "); }
   }
   function bkSummary(kind, v) {
-    if (kind === "exclude") return t("bk.apps", { n: parseInt(v, 10) || 0 });
+    if (kind === "exclude" || kind === "vbapps") return t("bk.apps", { n: parseInt(v, 10) || 0 });
     if (kind === "mode") return t(v === "black" ? "apps.mode.black" : "apps.mode.white");
     return t(v === "debug1" ? "bk.debugOn" : "bk.debugOff");
   }
@@ -3618,7 +3720,7 @@
     var box = document.getElementById("bkList");
     return ksuExec('sh "' + BACKUP_SH + '" list 2>/dev/null').then(function (res) {
       var rows = String(res.stdout || "").split("\n").map(function (l) {
-        var m = /^BK=(exclude|mode|conf)\|([^|]+)\|(\d*)\|(.*)$/.exec(l.trim());
+        var m = /^BK=(exclude|mode|conf|vbapps)\|([^|]+)\|(\d*)\|(.*)$/.exec(l.trim());
         return m ? { kind: m[1], file: m[2], ts: parseInt(m[3], 10) || 0, sum: m[4] } : null;
       }).filter(Boolean).sort(function (a, b) { return b.ts - a.ts || (b.file > a.file ? 1 : -1); });
       if (!rows.length) { box.innerHTML = '<div class="setting-desc">' + escapeHtml(t("bk.none")) + "</div>"; return; }
@@ -3632,7 +3734,7 @@
   // Restore: tap twice (the first tap asks "Tap again"), then reload what it changed.
   function restoreBackup(btn) {
     var file = btn.getAttribute("data-bk");
-    if (!/^(exclude|mode|conf)\.[0-9]{8}-[0-9]{6}(-[0-9]+)?$/.test(file)) return;
+    if (!/^(exclude|mode|conf|vbapps)\.[0-9]{8}-[0-9]{6}(-[0-9]+)?$/.test(file)) return;
     if (bkArmed !== file) {
       bkArmed = file; btn.textContent = t("bk.confirm");
       clearTimeout(bkArmTimer);
@@ -3650,6 +3752,7 @@
       }
       var kind = file.split(".")[0];
       var after = kind === "exclude" ? (appsLoaded ? loadInstalledApps() : Promise.resolve())
+        : kind === "vbapps" ? ksuExec("sh " + RKPVB_SH + " sync").then(function () { loadLkmStatus(); return appsLoaded ? loadInstalledApps() : null; })
         : kind === "mode" ? loadListMode() : loadStatus();
       return Promise.resolve(after).then(function () {
         showToast(t("bk.restored." + kind), 6000);
@@ -3822,6 +3925,15 @@
     renderWhitelist();
   });
   document.getElementById("whitelistContainer").addEventListener("change", function (e) {
+    var vcb = e.target.closest(".vb-toggle");
+    if (vcb) {
+      if (vcb.disabled) return;
+      var vp = vcb.getAttribute("data-pkg");
+      if (!PKG_RE.test(vp) || vp === DUCK_PKG) return;
+      if (vcb.checked) vbApps[vp] = true; else delete vbApps[vp];
+      saveVbApps();
+      return;
+    }
     var cb = e.target.closest(".wl-toggle");
     if (!cb || cb.disabled) return;
     var pkg = cb.getAttribute("data-pkg");
@@ -4070,7 +4182,8 @@
     var spoofed = lkmSt.STATE === "loaded";
     var seen = vbReal === "red" ? t("vb.hidden") : "green";
     el.innerHTML = spoofed
-      ? real + '<span class="vb-to">&rarr;</span><span class="pill ok">' + escapeHtml(seen) + '</span><span class="vb-for">' + escapeHtml(t("vb.forDuck")) + "</span>"
+      ? real + '<span class="vb-to">&rarr;</span><span class="pill ok">' + escapeHtml(seen) + '</span><span class="vb-for">' +
+        escapeHtml((parseInt(lkmSt.APPS || "0", 10) || 0) > 0 ? t("vb.forDuckApps", { n: parseInt(lkmSt.APPS, 10) }) : t("vb.forDuck")) + "</span>"
       : real;
     var n = parseInt(lkmSt.PATCHED || "", 10);
     dyn(document.getElementById("vbNoteText")).textContent = !spoofed ? t("vb.note", { state: vbReal })
@@ -4084,7 +4197,8 @@
     document.getElementById("lkmNotNeeded").style.display = vbReal === "green" || vbReal === "none" ? "" : "none";
   }
 
-  // --- Duck-only boot-state LKM control (Settings card; Home shows only the result on the Keybox card) ---
+  // --- boot-state LKM control (Settings card; Home shows only the result on the Keybox card; the apps it covers
+  //     besides Duck are picked in the Apps tab, Boot state) ---
   function lkmStateLabel(state) {
     var map = {
       "loaded": "lkm.st.loaded", "loaded-insmod": "lkm.st.loadedInsmod", "off": "lkm.st.off",
@@ -4098,12 +4212,15 @@
     ksuExec("sh " + RKPVB_SH + " status").then(function (res) {
       var st = {}, out = (res && res.stdout) || "";
       out.split("\n").forEach(function (ln) {
-        var m = ln.match(/^RKPVB_([A-Z]+)=(.*)$/);
+        var m = ln.match(/^RKPVB_([A-Z_]+)=(.*)$/);
         if (m) st[m[1]] = m[2].trim();
       });
       lkmSt = st;
       renderVb();
       syncLkmNeeded();
+      var na = parseInt(st.APPS || "0", 10) || 0;
+      dyn(document.getElementById("lkmApps")).textContent = na > 0 ? t("lkm.appsVal", { n: na }) : "Duck";
+      if (appLayer === "vb") renderVbAppsState();
       dyn(document.getElementById("lkmStatus")).textContent = lkmStateLabel(st.STATE || "");
       // the load-at-boot flag on its toggle, and what the last boot load did: nobody sees that run's output
       document.getElementById("lkmAutoToggle").checked = st.AUTO === "1";
@@ -4113,6 +4230,26 @@
     });
   }
   document.getElementById("lkmHelp").addEventListener("click", function () { openExternalUrl(helpUrl("RKP-08")); });
+  document.getElementById("layerGrid").addEventListener("click", function (e) {
+    var b = e.target.closest("[data-layer-choice]");
+    if (!b) return;
+    setAppLayer(b.getAttribute("data-layer-choice"));
+  });
+  function setAppLayer(layer) {
+    appLayer = layer === "vb" ? "vb" : "mfr";
+    try { localStorage.setItem("rkpAppLayer", appLayer); } catch (x) {}
+    renderAppsMode();
+    if (appLayer === "vb") loadLkmStatus();
+  }
+  document.getElementById("lkmPickBtn").addEventListener("click", function () {
+    setAppLayer("vb");
+    switchTab("apps");
+  });
+  document.getElementById("vbAppsLkmBtn").addEventListener("click", function () {
+    switchTab("settings");
+    var c = document.getElementById("lkmCard");
+    if (c && c.scrollIntoView) c.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
   document.getElementById("vbLkmBtn").addEventListener("click", function () {
     switchTab("settings");
     var c = document.getElementById("lkmCard");

@@ -4,11 +4,12 @@
 // ===========================================================================
 //
 // WHAT THIS DOES, IN ONE SENTENCE
-//   Inside the Duck Detector process ONLY, right before it reads the RKP
-//   provisioning-info extension's vb_state (CBOR map key 8) out of an
-//   attestation certificate, rewrite that value so Duck sees "green" instead of
-//   the device's real orange/yellow/red boot state - without touching the
-//   certificate's signed bytes, so the chain still verifies.
+//   Inside Duck Detector (always) and the apps the user picked (WebUI: Apps,
+//   Boot state), right before the app reads the RKP provisioning-info
+//   extension's vb_state (CBOR map key 8) out of an attestation certificate,
+//   rewrite that value so the app sees "green" instead of the device's real
+//   orange/yellow/red boot state - without touching the certificate's signed
+//   bytes, so the chain still verifies.
 //
 // WHY A KERNEL MODULE, AND WHY A HARDWARE BREAKPOINT
 //   Duck Detector actively hunts for the usual userspace hooks: it CRC-checks
@@ -20,9 +21,9 @@
 //
 //   A CPU hardware breakpoint (an arm64 debug register, BRP) changes NO bytes
 //   anywhere: not in .text, not in the GOT, not as a COW page. It is set only
-//   on Duck's own threads, as a per-task perf breakpoint, so no other process
-//   on the phone is affected and the global boot state is never altered - we do
-//   not lie to anything except the one detector the user pointed us at. It is
+//   on the target apps' own threads, as a per-task perf breakpoint, so no other
+//   process on the phone is affected and the global boot state is never
+//   altered - nothing but the apps the user chose is lied to. It is
 //   not a ptrace breakpoint either, so the NT_ARM_HW_BREAK regset Duck reads
 //   from a traced child of its own stays empty.
 //
@@ -79,24 +80,25 @@
 //   anything it cannot measure (indefinite lengths, nesting deeper than
 //   CBOR_MAX_DEPTH).
 //
-// THE DUCK-ONLY LOCK (this is the whole point of the module)
-//   There is deliberately NO package or app-list module parameter. The target
-//   package is the compile-time constant TARGET_PKG below and nothing else.
-//     * duck_uid (a module param the loader fills in purely from TARGET_PKG) is
-//       only a cheap filter deciding which processes are worth arming.
-//     * The authority is enforced in-kernel, in the breakpoint handler: before
-//       patching a process we read THAT process's own argv[0] and it must be
-//       exactly TARGET_PKG - the same bytes AND the terminating NUL right after
-//       them, so Duck's own ":ksu_timing"-style helper processes and any
-//       look-alike package that merely starts with the name do not match. A
-//       process is re-checked on each hit until it matches (the zygote renames
-//       argv[0] only during bindApplication); a match is remembered per
-//       process instance.
+// WHO GETS THE PATCH
+//   Duck Detector always: its package is the compile-time constant TARGET_PKG
+//   and the loader fills duck_uid from it. Duck cannot be switched off.
+//   Besides Duck, the apps the user picked in the WebUI, passed in the root-only
+//   "apps" parameter as uid:package pairs (rkpvb_apps.h). Writing that file
+//   while loaded swaps the list live: new apps are armed at once, removed ones
+//   disarmed, no reload.
+//     * The uid is only a cheap filter deciding which processes are worth
+//       arming. Before patching a process we read THAT process's own argv[0]:
+//       for Duck it must be exactly TARGET_PKG - the same bytes AND the NUL
+//       right after them, so Duck's ":ksu_timing"-style helpers and look-alike
+//       packages do not match; for a picked app its package, or its package
+//       and ":" for its other processes. A process is re-checked on each hit
+//       until it matches (the zygote renames argv[0] only during
+//       bindApplication); a match is remembered per process instance, and a
+//       hit in an app no longer on the list is never patched.
 //     * A process instance is identified by its tgid AND its leader's start
-//       time, so a later, unrelated process that reuses Duck's old pid can
-//       never inherit Duck's state.
-//   So even a hand-edited insmod line that passes some other uid cannot make
-//   this module spoof vb_state for any app but Duck Detector.
+//       time, so a later, unrelated process that reuses a target's old pid can
+//       never inherit its state.
 //
 // CONTEXT SAFETY
 //   The breakpoint handler and the kprobe pre-handlers run in atomic context
@@ -107,18 +109,20 @@
 //   process context, guarded by a mutex, never from a handler.
 //
 // LIFECYCLE / HOT (UN)LOAD
-//   commit_creds (kprobe)      - a zygote child just took an app uid; if its
-//                                appid matches duck_uid, start tracking the
-//                                process and queue a task_work that arms this
-//                                thread before it runs any more user code.
+//   commit_creds (kprobe)      - a zygote child just took an app uid; if it is
+//                                a target's, start tracking the process and
+//                                queue a task_work that arms this thread
+//                                before it runs any more user code.
 //   wake_up_new_task (kprobe)  - a new thread of a tracked process; queue a
 //                                task_work on it so it self-arms before it
 //                                runs. (Breakpoints are deliberately NOT
 //                                perf-inherited: a fork child Duck traces must
 //                                keep all of its debug slots free.)
-//   module init                - hot load while Duck is already running: every
-//                                live process with Duck's appid is tracked and
-//                                each of its threads armed.
+//   module init                - hot load while targets already run: every
+//                                live process with a target's appid is tracked
+//                                and each of its threads armed.
+//   apps written               - the same scan for the new list, after
+//                                disarming threads of apps no longer on it.
 //   arm time                   - dead armed entries are reaped here (process
 //                                context), bounding memory without an exit hook.
 //   module exit                - drop both kprobes, wait for any queued
@@ -158,20 +162,19 @@
 
 #define RKPVB_TAG "rkpvb: "
 
-// The one package this module will ever patch. Compile-time constant on purpose
-// (see "THE DUCK-ONLY LOCK" above) - there is no way to change it at load time.
+// Duck Detector: always patched, whatever the apps list says (see "WHO GETS THE
+// PATCH" above). Compile-time constant on purpose.
 static const char TARGET_PKG[] = "com.eltavine.duckdetector";
 
-// android app uids start here; appid = uid % AID_USER_OFFSET.
-#define AID_APP_START 10000
-#define AID_USER_OFFSET 100000
+// The apps parameter's format and parser (pure C, tested on the host).
+#include "rkpvb_apps.h"
 
 // ---- module parameters (filled by the loader, derived only from TARGET_PKG) ----
 static unsigned long bp_addr;   // VA of i2d_ASN1_OCTET_STRING in every zygote child
 module_param(bp_addr, ulong, 0444);
 MODULE_PARM_DESC(bp_addr, "user VA of i2d_ASN1_OCTET_STRING (from the helper)");
 
-static int duck_uid = -1;       // Duck's full uid; appid = duck_uid % AID_USER_OFFSET
+static int duck_uid = -1;       // Duck's full uid; appid = duck_uid % RKPVB_AID_USER_OFFSET
 module_param(duck_uid, int, 0444);
 MODULE_PARM_DESC(duck_uid, "Duck Detector's uid, resolved by the loader from the package");
 
@@ -202,6 +205,43 @@ MODULE_PARM_DESC(patched, "vb_state rewrites Duck received since load (read-only
 
 static bool shutting_down;
 
+// ---- targets: Duck, plus the picked apps (read in atomic context) ------------
+static struct vb_app apps_tab[RKPVB_MAX_APPS];
+static int apps_n;
+static DEFINE_SPINLOCK(targets_lock);
+
+// Which target a uid belongs to: 0 = Duck, 1..n = a picked app, -1 = none.
+// Copies the target's package into pkg when asked.
+static int target_of(kuid_t uid, char *pkg, size_t len)
+{
+	int appid = (int)(__kuid_val(uid) % RKPVB_AID_USER_OFFSET), i, r = -1;
+	unsigned long flags;
+
+	if (appid < RKPVB_AID_APP_START || appid > RKPVB_AID_APP_END)
+		return -1;
+	if (duck_uid >= 0 && appid == duck_uid % RKPVB_AID_USER_OFFSET) {
+		if (pkg)
+			strscpy(pkg, TARGET_PKG, len);
+		return 0;
+	}
+	spin_lock_irqsave(&targets_lock, flags);
+	for (i = 0; i < apps_n; i++) {
+		if (apps_tab[i].appid == appid) {
+			if (pkg)
+				strscpy(pkg, apps_tab[i].pkg, len);
+			r = 1 + i;
+			break;
+		}
+	}
+	spin_unlock_irqrestore(&targets_lock, flags);
+	return r;
+}
+
+static bool is_target(kuid_t uid)
+{
+	return target_of(uid, NULL, 0) >= 0;
+}
+
 // ---- process-state table (touched from atomic handlers: spinlock only) -----
 //  state: 0 = empty slot / not tracked
 //         'U' = tracked (has Duck's appid), argv[0] not yet confirmed
@@ -226,15 +266,6 @@ static DEFINE_SPINLOCK(tracked_lock);
 static u64 proc_born(struct task_struct *t)
 {
 	return t->group_leader->start_time;
-}
-
-static bool appid_is_duck(kuid_t uid)
-{
-	int u = __kuid_val(uid);
-	if (duck_uid < 0)
-		return false;
-	return u >= AID_APP_START &&
-	       (u % AID_USER_OFFSET) == (duck_uid % AID_USER_OFFSET);
 }
 
 static char tgid_state(pid_t tgid, u64 born)
@@ -332,22 +363,25 @@ static int poke_user(unsigned long uaddr, const void *src, size_t n)
 	return left ? -EFAULT : 0;
 }
 
-// ---- the Duck-only check (atomic context) ---------------------------------
-// argv[0] must be exactly TARGET_PKG: the same bytes AND the NUL right after.
-static bool cmdline_is_target(void)
+// ---- the process check (atomic context) -----------------------------------
+// argv[0] must be the target's package: the same bytes AND the NUL right after
+// them; a picked app's other processes ("pkg:remote") pass too, Duck's never.
+static bool cmdline_matches(const char *pkg, bool other_procs)
 {
 	struct mm_struct *mm = current->mm;
-	char buf[sizeof(TARGET_PKG)];        // the name plus its terminating NUL
+	char buf[RKPVB_PKG_MAX + 1];         // the name plus the byte after it
+	size_t n = strlen(pkg);
 	unsigned long start;
-	if (!mm)
+	if (!mm || !n || n >= RKPVB_PKG_MAX)
 		return false;
 	start = READ_ONCE(mm->arg_start);
 	if (!start)
 		return false;
-	if (peek_user(buf, start, sizeof(buf)))
+	if (peek_user(buf, start, n + 1))
 		return false;
-	return buf[sizeof(buf) - 1] == '\0' &&
-	       !memcmp(buf, TARGET_PKG, sizeof(buf) - 1);
+	if (memcmp(buf, pkg, n))
+		return false;
+	return buf[n] == '\0' || (other_procs && buf[n] == ':');
 }
 
 // ---- stepping past our breakpoint (atomic context) ------------------------
@@ -428,11 +462,11 @@ struct asn1_string_peek { int length; int type; unsigned long data; };
 
 // What one hit did, for the debug=1 log line (one per hit, rate-limited).
 enum hit_result {
-	HIT_UNTRACKED, HIT_NOT_DUCK, HIT_BAD_PTR, HIT_SIZE, HIT_READ_FAIL,
+	HIT_UNTRACKED, HIT_NOT_TARGET, HIT_BAD_PTR, HIT_SIZE, HIT_READ_FAIL,
 	HIT_NO_EDIT, HIT_GREEN, HIT_KEY8_HIDDEN, HIT_WRITE_FAIL,
 };
 static const char * const hit_name[] = {
-	"untracked process", "argv[0] is not Duck", "cannot read the ASN1_STRING",
+	"untracked process", "argv[0] is not the app", "cannot read the ASN1_STRING",
 	"value size out of range", "cannot read the value", "no vb_state edit",
 	"vb_state -> green", "vb_state key 8 -> 9", "cannot write the value",
 };
@@ -449,7 +483,8 @@ static void rkpvb_patch_hit(struct pt_regs *regs, struct hit_info *hi)
 	struct asn1_string_peek st;
 	unsigned long obj;
 	unsigned char kbuf[PATCH_MAX];
-	int newlen;
+	char pkg[RKPVB_PKG_MAX];
+	int newlen, tgt;
 	bool did_edit;
 	pid_t tgid = current->tgid;
 	u64 born = proc_born(current);
@@ -458,12 +493,15 @@ static void rkpvb_patch_hit(struct pt_regs *regs, struct hit_info *hi)
 	hi->result = HIT_UNTRACKED;
 	if (!state)
 		return;                              // not a process we track
-	hi->result = HIT_NOT_DUCK;
+	tgt = target_of(current_uid(), pkg, sizeof(pkg));
+	if (tgt < 0)
+		return;                              // its app was taken off the list
+	hi->result = HIT_NOT_TARGET;
 	if (state != 'Y') {                      // not confirmed yet: check argv[0]
-		if (!cmdline_is_target())
+		if (!cmdline_matches(pkg, tgt > 0))
 			return;
 		set_tgid_state(tgid, born, 'Y');
-		dlog("confirmed Duck pid=%d\n", tgid);
+		dlog("confirmed pid=%d (%s)\n", tgid, pkg);
 	}
 
 	hi->result = HIT_BAD_PTR;
@@ -644,11 +682,11 @@ static int kp_commit_creds(struct kprobe *p, struct pt_regs *regs)
 	struct cred *new = (struct cred *)regs->regs[0];
 	if (!new || READ_ONCE(shutting_down))
 		return 0;
-	// Only a process that TAKES Duck's uid here (a zygote child or USAP being
-	// specialised from root) is new to us. Every execve() also commits creds,
-	// and Duck runs dozens of shell helpers that keep its uid: tracking those
-	// would only crowd the table, since their argv[0] is never Duck's.
-	if (appid_is_duck(new->uid) && !appid_is_duck(current_cred()->uid)) {
+	// Only a process that TAKES a target's uid here (a zygote child or USAP
+	// being specialised from root) is new to us. Every execve() also commits
+	// creds, and Duck runs dozens of shell helpers that keep its uid: tracking
+	// those would only crowd the table, since their argv[0] is never the app's.
+	if (is_target(new->uid) && !is_target(current_cred()->uid)) {
 		set_tgid_state(current->tgid, proc_born(current), 'U');
 		queue_arm(current);
 		dlog("tracking pid=%d (uid %u)\n", current->tgid, __kuid_val(new->uid));
@@ -683,14 +721,13 @@ static void scan_running(void)
 	if (!threads)
 		return;
 
-	// Track every live process with Duck's appid (main process, its helper
-	// processes, its app zygote) and snapshot their threads under one rcu
-	// section, taking a ref on each; arm outside rcu, since
-	// register_user_hw_breakpoint sleeps. argv[0] still decides, per hit,
-	// which of them may ever be patched.
+	// Track every live process with a target's appid (main process, helper
+	// processes, app zygote) and snapshot their threads under one rcu section,
+	// taking a ref on each; arm outside rcu, since register_user_hw_breakpoint
+	// sleeps. argv[0] still decides, per hit, which of them may ever be patched.
 	rcu_read_lock();
 	for_each_process(g) {
-		if (!appid_is_duck(task_uid(g)))
+		if (!is_target(task_uid(g)))
 			continue;
 		set_tgid_state(g->tgid, proc_born(g), 'U');
 		procs++;
@@ -709,8 +746,86 @@ static void scan_running(void)
 	}
 	kfree(threads);
 	if (n)
-		dlog("hot-load: armed %d thread(s) in %d Duck process(es)\n", n, procs);
+		dlog("scan: armed %d thread(s) in %d target process(es)\n", n, procs);
 }
+
+// After the apps list shrank: free the breakpoints of threads whose app is no
+// longer a target, so they stop taking the exception at all.
+static void disarm_non_targets(void)
+{
+	struct armed *a, *tmp;
+	int n = 0;
+	mutex_lock(&armed_lock);
+	list_for_each_entry_safe(a, tmp, &armed_list, node) {
+		bool keep;
+		rcu_read_lock();
+		keep = is_target(task_uid(a->task));
+		rcu_read_unlock();
+		if (!keep) {
+			arm_free_locked(a);
+			n++;
+		}
+	}
+	mutex_unlock(&armed_lock);
+	if (n)
+		dlog("disarmed %d thread(s) of apps taken off the list\n", n);
+}
+
+// ---- the apps parameter: root-only, swappable while loaded -----------------
+// cfg_lock orders a write against init (sysfs exists before init runs) and
+// exit (it outlives exit until the module is freed).
+static DEFINE_MUTEX(cfg_lock);
+static bool live;                        // init done: writes arm and disarm
+
+static int apps_set(const char *val, const struct kernel_param *kp)
+{
+	struct vb_app *tab;
+	unsigned long flags;
+	int n;
+
+	tab = kcalloc(RKPVB_MAX_APPS, sizeof(*tab), GFP_KERNEL);
+	if (!tab)
+		return -ENOMEM;
+	n = rkpvb_parse_apps(val, tab, RKPVB_MAX_APPS);
+	if (n < 0) {
+		kfree(tab);
+		pr_err(RKPVB_TAG "apps: not uid:package,... - list unchanged\n");
+		return -EINVAL;
+	}
+	mutex_lock(&cfg_lock);
+	spin_lock_irqsave(&targets_lock, flags);
+	memcpy(apps_tab, tab, sizeof(apps_tab));
+	apps_n = n;
+	spin_unlock_irqrestore(&targets_lock, flags);
+	if (live && !READ_ONCE(shutting_down)) {
+		disarm_non_targets();
+		scan_running();
+		pr_info(RKPVB_TAG "apps: %d besides Duck\n", n);
+	}
+	mutex_unlock(&cfg_lock);
+	kfree(tab);
+	return 0;
+}
+
+static int apps_get(char *buf, const struct kernel_param *kp)
+{
+	unsigned long flags;
+	int i, len = 0;
+	spin_lock_irqsave(&targets_lock, flags);
+	for (i = 0; i < apps_n && len < PAGE_SIZE - RKPVB_PKG_MAX - 16; i++)
+		len += scnprintf(buf + len, PAGE_SIZE - len, "%s%d:%s", i ? "," : "",
+				 apps_tab[i].appid, apps_tab[i].pkg);
+	spin_unlock_irqrestore(&targets_lock, flags);
+	len += scnprintf(buf + len, PAGE_SIZE - len, "\n");
+	return len;
+}
+
+static const struct kernel_param_ops apps_ops = {
+	.set = apps_set,
+	.get = apps_get,
+};
+module_param_cb(apps, &apps_ops, NULL, 0600);
+MODULE_PARM_DESC(apps, "apps besides Duck: uid:package,... (root only; writable while loaded)");
 
 // ---------------------------------------------------------------------------
 static void rkpvb_teardown(void)
@@ -750,10 +865,11 @@ static int __init rkpvb_init(void)
 		pr_err(RKPVB_TAG "no bp_addr given; refusing to load\n");
 		return -EINVAL;
 	}
-	if (duck_uid < 0) {
-		pr_err(RKPVB_TAG "no duck_uid given; Duck not installed?\n");
+	if (duck_uid < 0 && !apps_n) {
+		pr_err(RKPVB_TAG "no app to patch: Duck is not installed and no app was picked\n");
 		return -EINVAL;
 	}
+	mutex_lock(&cfg_lock);
 
 	kp_cc.pre_handler = kp_commit_creds;
 	kp_wn.pre_handler = kp_wake_new;
@@ -761,26 +877,33 @@ static int __init rkpvb_init(void)
 	ret = register_kprobe(&kp_cc);
 	if (ret) {
 		pr_err(RKPVB_TAG "kprobe commit_creds: %d\n", ret);
+		mutex_unlock(&cfg_lock);
 		return ret;
 	}
 	kp_cc_on = true;
 	ret = register_kprobe(&kp_wn);
 	if (ret) {
 		pr_err(RKPVB_TAG "kprobe wake_up_new_task: %d\n", ret);
+		mutex_unlock(&cfg_lock);
 		rkpvb_teardown();
 		return ret;
 	}
 	kp_wn_on = true;
 
 	scan_running();
+	live = true;
+	mutex_unlock(&cfg_lock);
 
-	pr_info(RKPVB_TAG "loaded; bp_addr=0x%lx duck_uid=%d (Duck-only)\n",
-		bp_addr, duck_uid);
+	pr_info(RKPVB_TAG "loaded; bp_addr=0x%lx duck_uid=%d apps=%d\n",
+		bp_addr, duck_uid, apps_n);
 	return 0;
 }
 
 static void __exit rkpvb_exit(void)
 {
+	mutex_lock(&cfg_lock);                   // no apps write runs past this
+	WRITE_ONCE(shutting_down, true);
+	mutex_unlock(&cfg_lock);
 	rkpvb_teardown();
 	pr_info(RKPVB_TAG "unloaded\n");
 }
@@ -790,4 +913,4 @@ module_exit(rkpvb_exit);
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Najip Ali Munajat");
-MODULE_DESCRIPTION("Duck-Detector-only RKP vb_state patch via per-task hw breakpoint");
+MODULE_DESCRIPTION("RKP vb_state patch for Duck Detector and picked apps via per-task hw breakpoint");
