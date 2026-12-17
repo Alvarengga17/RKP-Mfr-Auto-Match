@@ -1336,6 +1336,9 @@
   // Apps picked for the green boot state (kernel patch), one package per line; Duck Detector is always on and never
   // listed. The Apps tab's layer switch decides whether the list's switches set this or the manufacturer spoof.
   var VB_APPS_PATH = "/data/adb/rkp_mfr_auto.vb_apps";
+  // The OMK WebUI addon opens this WebUI on a card by leaving this short-lived hint just before it does (crosswebui.sh):
+  // "lkm" = the kernel patch card in Settings, "vbapps" = the Apps tab on Boot state.
+  var OPEN_HINT = "/data/adb/rkp_mfr_auto.open_hint";
   var DUCK_PKG = "com.eltavine.duckdetector";
   var vbApps = {};
   var appLayer = "mfr";
@@ -4625,6 +4628,19 @@
         return timed("update check / prompts", loadUpdPrefs().then(loadCross));
       });
     refineLangFromSystem();
+    // read once and removed; older than 2 minutes (the addon could not open this page then) it is ignored
+    ksuExec('H="' + OPEN_HINT + '"; if [ -f "$H" ]; then a=$(( $(date +%s) - $(stat -c %Y "$H" 2>/dev/null || echo 0) )); ' +
+      '[ "$a" -ge 0 ] && [ "$a" -lt 120 ] && head -n 1 "$H"; rm -f "$H"; fi').then(function (r) {
+      var hint = String(r.stdout || "").trim();
+      if (hint === "lkm") {
+        switchTab("settings");
+        var c = document.getElementById("lkmCard");
+        if (c && c.scrollIntoView) c.scrollIntoView({ block: "start" });
+      } else if (hint === "vbapps") {
+        setAppLayer("vb");
+        switchTab("apps");
+      }
+    });
   })();
 })();
   </script>
