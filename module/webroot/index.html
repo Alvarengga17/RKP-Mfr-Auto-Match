@@ -1384,7 +1384,10 @@
   window.addEventListener("unhandledrejection", function (e) { noteErr("promise: " + String((e && e.reason && (e.reason.message || e.reason)) || "?")); });
 
   var SCRIPT_PATH = "/data/adb/modules/rkp_mfr_auto/post-fs-data.sh";
-  var RKPVB_SH = "/data/adb/modules/rkp_mfr_auto/rkpvb_lkm.sh";       // boot-state LKM loader (Duck + picked apps)
+  var RKPVB_SH = "/data/adb/modules/rkp_mfr_auto/rkpvb_lkm.sh";
+  // after a change to the app list or its mode: the kernel object, when loaded, takes the new per-app manufacturer at
+  // once (rkpvb_lkm.sh sync); the result of the save itself stays what decides the message
+  var KMFR_SYNC = " && { sh " + "/data/adb/modules/rkp_mfr_auto/rkpvb_lkm.sh" + " sync >/dev/null 2>&1; true; }";       // boot-state LKM loader (Duck + picked apps)
   var VB_AUTO_PATH = "/data/adb/rkp_mfr_auto.vb_lkm_auto";            // opt-in auto-load at boot
   var VB_BOOT_PATH = "/data/adb/rkp_mfr_auto.vb_lkm_boot";            // result of the last boot load
   var CONF_PATH = "/data/adb/rkp_mfr_auto.conf";
@@ -3018,7 +3021,7 @@
   function setListMode(mode) {
     if (mode !== "white") mode = "black";
     if (mode === listMode) return Promise.resolve();
-    return ksuExec(bkSave("mode") + "printf '%s\\n' " + mode + ' > "' + MODE_PATH + '" && chmod 0644 "' + MODE_PATH + '" 2>/dev/null').then(function (res) {
+    return ksuExec(bkSave("mode") + "printf '%s\\n' " + mode + ' > "' + MODE_PATH + '" && chmod 0644 "' + MODE_PATH + '" 2>/dev/null' + KMFR_SYNC).then(function (res) {
       if (res.errno !== 0) { showToast(t("toast.modeFailed"), 0, "SET-02"); return; }
       listMode = mode;
       renderAppsMode();
@@ -3293,7 +3296,7 @@
       .map(function (a) { return a.pkg; })
       .filter(function (p) { return PKG_RE.test(p) && !isAlwaysHandled(p); });
     var payload = custom.join("\\n") + (custom.length ? "\\n" : "");
-    return ksuExec(bkSave("exclude") + 'printf \'' + payload + '\' > "' + EXCLUDE_PATH + '" && chmod 0644 "' + EXCLUDE_PATH + '" 2>/dev/null').then(function (res) {
+    return ksuExec(bkSave("exclude") + 'printf \'' + payload + '\' > "' + EXCLUDE_PATH + '" && chmod 0644 "' + EXCLUDE_PATH + '" 2>/dev/null' + KMFR_SYNC).then(function (res) {
       if (res.errno === 0) {
         showToast(t("toast.wlSaved"));
       } else {

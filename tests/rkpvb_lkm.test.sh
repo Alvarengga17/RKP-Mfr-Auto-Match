@@ -120,7 +120,7 @@ printf '%s\n' "$PKG" "com.bank.app" "org.other" > "$A2/rkp_mfr_auto.vb_apps"
 check "sync while not loaded" "$(RKPVB_TEST_ADB="$A2" RKPVB_TEST_PKGLIST="$T/pk2.list" RKPVB_TEST_PROC_MODULES="$T/none" sh "$SH" sync 2>&1)" "RKPVB_SYNC=off"
 mkdir -p "$T/p2"; : > "$T/p2/apps"
 out=$(RKPVB_TEST_ADB="$A2" RKPVB_TEST_PKGLIST="$T/pk2.list" RKPVB_TEST_PROC_MODULES="$T/modules" RKPVB_TEST_PARAMS="$T/p2" sh "$SH" sync 2>&1)
-check "sync while loaded" "$out" "RKPVB_SYNC=ok"
+check "sync while loaded" "$(printf '%s\n' "$out" | head -n 1)" "RKPVB_SYNC=ok"
 check "sync writes uid:package pairs, Duck left out" "$(cat "$T/p2/apps")" "10400:com.bank.app,10500:org.other"
 : > "$A2/rkp_mfr_auto.vb_apps"
 RKPVB_TEST_ADB="$A2" RKPVB_TEST_PKGLIST="$T/pk2.list" RKPVB_TEST_PROC_MODULES="$T/modules" RKPVB_TEST_PARAMS="$T/p2" sh "$SH" sync >/dev/null 2>&1

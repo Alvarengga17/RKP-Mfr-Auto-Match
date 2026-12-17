@@ -38,6 +38,8 @@
 #   setkmi <kmi|auto>   choose the KMI whose built-in object loads (custom GKI kernels whose name leaves it out), or
 #                       go back to detecting it from uname -r
 #   parts               the boot partitions there are (boot, init_boot; per slot), active slot first
+#   mfr                 what Build's manufacturer would be per app through the object (the "mfr" parameter), and
+#                       write it to the loaded object (feat/lkm-spoof)
 #   make <part|file>    make the object from a boot image (a partition above, or an image file): read its kernel, take
 #                       the built-in object of its KMI, give it that kernel's exact vermagic, and load it. init_boot
 #                       holds no kernel: its slot's boot is read. Only the kernel that runs now can be made for.
@@ -229,14 +231,133 @@ pick_ko() {
   fi
 }
 
+# ---- Build's manufacturer through the kernel object (lkm/kernel/rkpvb_mfr.h) ----------------------------------------
+# zygote64 holds Build.MANUFACTURER and Build.MANUFACTURER_FOR_ATTESTATION as String objects every app inherits; the
+# helper rkpvb_jstr finds them, this works out what each installed app should read (the same rules as the Zygisk
+# companion, zygisk/jni/main.cpp: companion_handler) and the object rewrites the app's copy as it starts. What the
+# object covers goes to $MFR_KMAP, so the companion leaves those apps alone; everything else stays with Zygisk:
+# apps installed later, the Pixel Camera fixer, the Android 17 property override for detectors, a value that does not
+# fit, a zygote64 that restarted since.
+MFR_OFF="$ADB_DIR/rkp_mfr_auto.vb_mfr_off"     # exists: Build's manufacturer stays with Zygisk only
+MFR_KMAP="$ADB_DIR/rkp_mfr_auto.mfr_kmap"      # "zp=<zygote64 pid>", then "<appid> <0|1|2>" per app the object covers
+JSTR="${RKPVB_TEST_JSTR:-$HELPERDIR/arm64-v8a/rkpvb_jstr}"
+# mirrors of zygisk/jni/main.cpp (keep in step): root managers, attestation verifiers, protected system apps, Google's
+# core packages
+MGR_PKGS=" me.weishu.kernelsu com.rifsxd.ksunext com.sukisu.nova com.sukisu.ultra com.resukisu.resukisu org.bakasu.bakasu me.bmax.apatch com.topjohnwu.magisk io.github.huskydg.magisk com.dergoogler.mmrl com.dergoogler.mmrl.wx io.github.a13e300.ksuwebui "
+SID_PKGS=" com.lingqing.trustattestor io.github.vvb2060.keyattestation "
+PROT_PKGS=" com.android.camera com.android.camera2 com.sec.android.app.camera com.oneplus.camera com.oplus.camera com.huawei.camera "
+CORE_PKGS=" com.google.android.gms com.google.android.gsf com.android.vending com.google.android.GoogleCamera "
+
+mfr_step() { echo $(( (16 + ${#1} + 7) / 8 )); }
+mfr_list() { [ -r "$1" ] && sed 's/[[:space:]]*$//; /^#/d; /^$/d' "$1" | tr '\n' ' '; }
+
+# The "mfr" value for zygote64 pid $1 on the first line, then "<appid> <0|1|2>" for each app it covers; nothing (and
+# status 1) when the object has nothing to do: switched off, one manufacturer for both, the helper or the objects not
+# found.
+mfr_conf() {
+  _z=$1
+  [ -f "$MFR_OFF" ] && return 1
+  _R=$(head -n 1 "$ADB_DIR/rkp_mfr_auto.real_mfr" 2>/dev/null); _K=$(head -n 1 "$ADB_DIR/rkp_mfr_auto.mfr" 2>/dev/null)
+  [ -n "$_R" ] && [ -n "$_K" ] && [ "$_R" != "$_K" ] || return 1
+  case "$_R$_K" in *[\;,:=]*) return 1 ;; esac
+  [ -x "$JSTR" ] || chmod 0755 "$JSTR" 2>/dev/null
+  [ -f "$JSTR" ] || return 1
+  _md=$(prop ro.product.model); _dv=$(prop ro.product.device); _nm=$(prop ro.product.name); _hw=$(prop ro.hardware)
+  # the two fields hold the keybox's or the real value, whichever the props had when zygote64 started
+  _objs=""; _kl=""; _olds=""
+  for _v in "$_K" "$_R"; do
+    _r=$("$JSTR" find "$_z" "$_v" "$_md" "$_dv" "$_nm" "$_hw" 2>/dev/null)
+    [ "$(kv_of JSTR_FIND "$_r")" = ok ] || continue
+    _k=$(kv_of JSTR_KLASS "$_r"); [ -n "$_kl" ] || _kl=$_k
+    [ "$_k" = "$_kl" ] || continue
+    for _f in $(printf '%s\n' "$_r" | sed -n 's/^JSTR_FIELD=[^:]*:\([^:]*\):.*/\1/p'); do
+      _objs="$_objs${_objs:+,}$_f:$_v"; _olds="$_olds $_v"
+    done
+  done
+  [ -n "$_objs" ] || return 1
+  # a value fits when every object holding another value has the same size step
+  _fitR=1; _fitK=1
+  for _o in $_olds; do
+    [ "$_o" != "$_R" ] && [ "$(mfr_step "$_o")" != "$(mfr_step "$_R")" ] && _fitR=0
+    [ "$_o" != "$_K" ] && [ "$(mfr_step "$_o")" != "$(mfr_step "$_K")" ] && _fitK=0
+  done
+  # what each installed app gets, as companion_handler decides it: 1 the real value, 2 the keybox's, 0 nothing,
+  # z the Zygisk part
+  _black=1; [ "$(head -n 1 "$ADB_DIR/rkp_mfr_auto.mode" 2>/dev/null)" = white ] && _black=0
+  _sg=0; grep -q '^STOCK_GLOBAL_MFR=1' "$ADB_DIR/rkp_mfr_auto.conf" 2>/dev/null && _sg=1
+  _sdk=$(prop ro.build.version.sdk); case "$_sdk" in ''|*[!0-9]*) _sdk=0 ;; esac
+  _excl=" $(mfr_list "$ADB_DIR/rkp_mfr_auto.exclude")"; _cam=" $(mfr_list "$ADB_DIR/rkp_mfr_auto.cam_auto")"
+  _prot="$PROT_PKGS$(mfr_list "$ADB_DIR/rkp_mfr_auto.protected") "
+  _list="${RKPVB_TEST_PKGLIST:-/data/system/packages.list}"
+  [ -r "$_list" ] || return 1
+  _map=$(while read -r _p _u _rest; do
+    case "$_u" in ''|*[!0-9]*) continue ;; esac
+    _a=$((_u % 100000)); [ "$_a" -ge 10000 ] && [ "$_a" -le 19999 ] || continue
+    _li=0; case "$_excl " in *" $_p "*) _li=1 ;; esac
+    _de=0; [ "$_p" = "$DUCK_PKG" ] && _de=1
+    _ca=0; case "$_cam " in *" $_p "*) _ca=1 ;; esac
+    _co=0; case "$CORE_PKGS" in *" $_p "*) _co=1 ;; esac
+    if [ "$_black" = 1 ]; then _wl=$(( !_li && !_de && !_ca && !_co )); else _wl=$(( _li && !_de )); fi
+    case "$MGR_PKGS$SID_PKGS$_prot" in *" $_p "*) _wl=1 ;; esac
+    [ "$_de" = 1 ] && _wl=0
+    if [ "$_sg" = 1 ]; then
+      if [ "$_ca" = 0 ] && [ "$_wl" = 0 ]; then
+        if [ "$_de" = 1 ] && [ "$_sdk" -ge 37 ]; then _i=z; else _i=2; fi
+      else _i=0; fi
+    elif [ "$_ca" = 1 ]; then _i=z
+    elif [ "$_wl" = 1 ]; then _i=1
+    elif [ "$_de" = 1 ]; then if [ "$_sdk" -ge 37 ]; then _i=z; else _i=2; fi
+    else _i=0; fi
+    [ "$_i" = 1 ] && [ "$_fitR" = 0 ] && _i=z
+    [ "$_i" = 2 ] && [ "$_fitK" = 0 ] && _i=z
+    echo "$_a $_i"
+  done < "$_list" | sort -n | awk '
+    # one decision per appid: packages sharing a uid that disagree stay with Zygisk
+    { if ($1 in d && d[$1] != $2) d[$1] = "z"; else d[$1] = $2; if (!($1 in seen)) { seen[$1] = 1; o[n++] = $1 } }
+    END { for (i = 0; i < n; i++) print o[i], d[o[i]] }')
+  # the apps the object covers, as ranges of side-by-side appids with the same decision
+  _ranges=$(printf '%s\n' "$_map" | awk '
+    $2 == "z" { if (s != "") out = out sep r; sep = (out == "" ? "" : ","); s = ""; next }
+    { if (s != "" && $1 == e + 1 && $2 == v) { e = $1; r = s "-" e ":" v; next }
+      if (s != "") { out = out sep r; sep = "," }
+      s = $1; e = $1; v = $2; r = s ":" v }
+    END { if (s != "") out = out sep r; print out }')
+  _conf="zp=$_z;k=$_kl;o=$_objs;a=$_R;b=$_K;m=$_ranges"
+  [ "${#_conf}" -le 3900 ] || return 1
+  printf '%s\n' "$_conf"
+  printf '%s\n' "$_map" | awk '$2 != "z"'
+}
+
+# give the loaded object the current "mfr" value and write what it covers for the companion (or remove that file)
+mfr_sync() {
+  _z=$(pidof zygote64 2>/dev/null); _z=${_z%% *}
+  [ -n "$RKPVB_TEST_ZYGOTE" ] && _z=$RKPVB_TEST_ZYGOTE
+  [ -n "$_z" ] && [ -e "$PARAMS/mfr" ] || { rm -f "$MFR_KMAP"; echo "RKPVB_MFR=off"; return 0; }
+  _all=$(mfr_conf "$_z") || _all=""
+  _c=$(printf '%s\n' "$_all" | head -n 1)
+  if [ -n "$_c" ] && printf '%s\n' "$_c" > "$PARAMS/mfr" 2>/dev/null; then
+    { echo "zp=$_z"; printf '%s\n' "$_all" | sed '1d'; } > "$MFR_KMAP.new" && chmod 0644 "$MFR_KMAP.new" && mv -f "$MFR_KMAP.new" "$MFR_KMAP"
+    echo "RKPVB_MFR=on"
+    echo "RKPVB_MFR_APPS=$(printf '%s\n' "$_all" | sed '1d' | grep -c .)"
+  else
+    printf '\n' > "$PARAMS/mfr" 2>/dev/null
+    rm -f "$MFR_KMAP"
+    echo "RKPVB_MFR=off"
+  fi
+}
+
 cmd_load() {
   _dbg=${1:-0}
   if [ -n "$RKPVB_TEST" ]; then echo "RKPVB_STATE=test-skip"; return 0; fi
 
   _uid=$(resolve_uid)
   _apps=$(apps_param)
-  # nothing to patch: Duck is not installed and no picked app is
-  if [ -z "$_uid" ] && [ -z "$_apps" ]; then echo "RKPVB_STATE=no-duck"; return 1; fi
+  # nothing to patch: Duck is not installed, no picked app is, and Build's manufacturer needs nothing either
+  _mp=""
+  if [ -z "$_uid" ] && [ -z "$_apps" ]; then
+    _z=$(pidof zygote64 2>/dev/null); _z=${RKPVB_TEST_ZYGOTE:-${_z%% *}}
+    if [ -n "$_z" ] && mfr_conf "$_z" >/dev/null; then _mp=1; else echo "RKPVB_STATE=no-duck"; return 1; fi
+  fi
 
   pick_ko || return 1
 
@@ -249,7 +370,7 @@ cmd_load() {
   # reload with fresh params if already in
   is_loaded && rmmod "$MODNAME" 2>/dev/null
 
-  _args="bp_addr=$_va duck_uid=${_uid:--1} debug=$_dbg"
+  _args="bp_addr=$_va duck_uid=${_uid:--1} debug=$_dbg${_mp:+ mfr_pending=1}"
   # lkmloader passes at most ~1000 bytes of parameters: a long list loads with the entries that fit, and the whole
   # list follows through the parameter file right after the load (as sync does)
   _first=$_apps
@@ -266,6 +387,7 @@ cmd_load() {
   [ "$_first" != "$_apps" ] && printf '%s\n' "$_apps" > "$PARAMS/apps" 2>/dev/null
   echo "RKPVB_UID=${_uid:-none}"
   echo "RKPVB_VA=$_va"
+  mfr_sync
 }
 
 # sync: the WebUI runs this after the app list changed. The loaded object swaps its list live (new apps armed at
@@ -282,6 +404,7 @@ cmd_sync() {
   else
     echo "RKPVB_SYNC=failed"; return 1
   fi
+  mfr_sync
 }
 
 # Load at boot. service.sh runs this in the background only when $AUTOFLAG exists.
@@ -333,6 +456,7 @@ cmd_boot() {
 
 cmd_unload() {
   if [ -n "$RKPVB_TEST" ]; then echo "RKPVB_STATE=test-skip"; return 0; fi
+  rm -f "$MFR_KMAP"                       # the Zygisk part takes Build's manufacturer back first
   rmmod "$MODNAME" 2>/dev/null
   if is_loaded; then echo "RKPVB_STATE=still-loaded"; return 1; fi
   echo "RKPVB_STATE=unloaded"
@@ -370,6 +494,9 @@ cmd_status() {
   fi
   if [ -f "$AUTOFLAG" ]; then echo "RKPVB_AUTO=1"; else echo "RKPVB_AUTO=0"; fi
   if [ -f "$VB_APPS_OFF" ]; then echo "RKPVB_APPS_OFF=1"; else echo "RKPVB_APPS_OFF=0"; fi
+  if [ -f "$MFR_OFF" ]; then echo "RKPVB_MFR_OFF=1"; else echo "RKPVB_MFR_OFF=0"; fi
+  [ -r "$PARAMS/mfr" ] && echo "RKPVB_MFR_LIVE=$(head -n 1 "$PARAMS/mfr" 2>/dev/null)"
+  [ -f "$MFR_KMAP" ] && echo "RKPVB_MFR_APPS=$(($(grep -c . "$MFR_KMAP") - 1))"
   if [ -f "$BOOTSTATE" ]; then
     _b=$(head -n 1 "$BOOTSTATE" 2>/dev/null)
     echo "RKPVB_BOOT=${_b:-none}"
@@ -605,6 +732,8 @@ case "$1" in
   setkmi)  cmd_setkmi "$2" ;;
   parts)   echo "RKPVB_SLOT=$(slot)"; list_parts | sed 's/^/RKPVB_PART=/' ;;
   make)    cmd_make "$2" ;;
+  mfr)     if is_loaded; then mfr_sync; else _z=$(pidof zygote64 2>/dev/null)
+             mfr_conf "${RKPVB_TEST_ZYGOTE:-${_z%% *}}" | sed '1s/^/RKPVB_MFR_CONF=/; 2,$s/^/RKPVB_MFR_APP=/'; fi ;;
   *) echo "usage: rkpvb_lkm.sh kmi|va|load [debug]|boot|unload|status|sync|dump|install [file]|remove|kmis|setkmi <kmi|auto>|parts|make <part|file>" >&2; exit 2 ;;
 esac
 exit 0

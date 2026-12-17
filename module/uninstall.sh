@@ -34,6 +34,8 @@ rm -f /data/adb/rkp_mfr_auto.conf \
       /data/adb/rkp_mfr_auto.vb_apps_off \
       /data/adb/rkp_mfr_auto.vb_lkm_kmi \
       /data/adb/rkp_mfr_auto.picker \
+      /data/adb/rkp_mfr_auto.mfr_kmap \
+      /data/adb/rkp_mfr_auto.vb_mfr_off \
       /data/adb/rkp_mfr_auto.open_hint \
       /data/adb/rkp_mfr_auto.log
 rm -f /data/adb/rkp_mfr_auto.seen.* /data/adb/rkp_mfr_auto.cam_auto.*.tmp /data/adb/rkp_mfr_auto.cross.tmp /data/adb/rkp_mfr_auto.*.restore.tmp
