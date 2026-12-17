@@ -116,10 +116,16 @@ jobs:
               exit 1
             fi
             TARGET_SHA=$(gh run view "$RUN_ID" --json headSha --jq '.headSha')
-            ART_NAME=$(gh api "/repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/artifacts" \
-              --jq '.artifacts[0].name')
-            if [[ -z "$ART_NAME" || "$ART_NAME" == "null" ]]; then
-              echo "No artifact found in CI run ${RUN_ID}." >&2
+            # A build run uploads the flashable module (rkp-mfr-auto-...) plus, since the kernel patch, one
+            # ko-<kmi> object per KMI and the lkmloader. Those are only hand-offs between CI jobs (the build
+            # job copies them into the module's lkm/ folder) and come back in random order, so the module is
+            # picked by name and the hand-offs are never promoted.
+            ART_NAME=$(gh api "/repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/artifacts?per_page=100" \
+              --jq '[.artifacts[] | select(.expired | not) | .name
+                     | select((startswith("ko-") or . == "lkmloader") | not)]
+                    | (map(select(startswith("rkp-mfr-auto"))) + .) | .[0] // empty')
+            if [[ -z "$ART_NAME" ]]; then
+              echo "No module artifact found in CI run ${RUN_ID} (expired, or the build did not finish)." >&2
               exit 1
             fi
             echo "Promoting from CI run ${RUN_ID} (artifact: ${ART_NAME}, sha: ${TARGET_SHA})"
@@ -152,6 +158,23 @@ jobs:
             echo "module.prop not found in fetched artifact." >&2
             ls -la /tmp/repack >&2
             exit 1
+          fi
+
+          # The Boot state kernel patch loads the objects bundled in lkm/ko. A module that has the patch
+          # script but no objects lost them in the build (every KMI leg failed): refuse it rather than
+          # publish a release whose kernel patch cannot load. Builds from before the patch have no script
+          # and pass. A missing loader is only a warning: the script falls back to a plain insmod.
+          if [[ -f /tmp/repack/rkpvb_lkm.sh ]]; then
+            KO_COUNT=$(find /tmp/repack/lkm/ko -maxdepth 1 -name '*.ko' 2>/dev/null | wc -l)
+            echo "Kernel objects bundled in the module: ${KO_COUNT}"
+            ls -la /tmp/repack/lkm/ko 2>/dev/null || true
+            if (( KO_COUNT == 0 )); then
+              echo "The module has rkpvb_lkm.sh but no kernel objects in lkm/ko: refusing to promote it." >&2
+              exit 1
+            fi
+            if [[ ! -f /tmp/repack/lkm/lkmloader ]]; then
+              echo "::warning::lkm/lkmloader is missing from the module; the kernel patch will load with plain insmod."
+            fi
           fi
 
       - name: Determine target tag and repack ZIP
@@ -198,8 +221,13 @@ jobs:
 
           sed -i "s/^version=.*/version=${TAG}/" /tmp/repack/module.prop
           sed -i "s/^versionCode=.*/versionCode=${VER_CODE}/" /tmp/repack/module.prop
-          chmod 755 /tmp/repack/post-fs-data.sh /tmp/repack/service.sh /tmp/repack/META-INF/com/google/android/update-binary 2>/dev/null || true
-          [ -f /tmp/repack/uninstall.sh ] && chmod 755 /tmp/repack/uninstall.sh
+          # Artifacts drop the exec bits: put back the ones build.yml sets on the scripts, the installer, the
+          # kernel-patch loader and its helpers, so the promoted ZIP matches the canary ZIP.
+          for f in post-fs-data.sh service.sh uninstall.sh backup.sh rkpvb_lkm.sh filepick.sh \
+                   META-INF/com/google/android/update-binary lkm/lkmloader; do
+            if [[ -f "/tmp/repack/$f" ]]; then chmod 755 "/tmp/repack/$f"; fi
+          done
+          if [[ -d /tmp/repack/lkm/helper ]]; then find /tmp/repack/lkm/helper -type f -exec chmod 755 {} +; fi
           (cd /tmp/repack && zip -r9 "${GITHUB_WORKSPACE}/${ZIP_NAME}" .)
 
           echo "Repacked ${ZIP_NAME}:"
