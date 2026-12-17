@@ -122,6 +122,23 @@ else
   echo "FAIL breakpoint handler must call rkpvb_step_over on every hit"; fail=1
 fi
 
+# 2d. Android tags heap pointers (TBI 0xb4.., MTE), and the kernel's copy_{from,to}_user_nofault() reject tagged
+#     addresses on current kernels (__access_ok on the raw pointer): the ASN1_STRING could never be read. The object
+#     must use its own tag-aware peek_user/poke_user instead.
+if grep -qE 'copy_(from|to)_user_nofault\(' lkm/kernel/rkpvb.c; then
+  echo "FAIL kernel must not use copy_{from,to}_user_nofault (they reject tagged heap pointers)"; fail=1
+else
+  echo "ok   kernel reads Duck's memory with tag-aware copies"
+fi
+grep -q 'untagged_addr(uaddr)' lkm/kernel/rkpvb.c && echo "ok   user range check untags the address" || { echo "FAIL user range check must untag"; fail=1; }
+
+# 2e. only a process that takes Duck's uid is tracked, not every exec of a helper that keeps it
+if grep -q 'appid_is_duck(new->uid) && !appid_is_duck(current_cred()->uid)' lkm/kernel/rkpvb.c; then
+  echo "ok   commit_creds tracks a process only when it takes Duck's uid"
+else
+  echo "FAIL commit_creds must skip creds commits that keep Duck's uid (execve of helpers)"; fail=1
+fi
+
 # 3. the same package string is used in all three places (no drift)
 kc=$(grep -c "\"$PKG\"" lkm/kernel/rkpvb.c)
 zc=$(grep -c "\"$PKG\"" zygisk/jni/main.cpp)

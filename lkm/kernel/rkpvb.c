@@ -269,6 +269,50 @@ out:
 // on the build host against real-shaped provisioning maps.
 #include "rkpvb_cbor.h"
 
+// ---- user memory access that works on tagged pointers (atomic context) -----
+// Android tags heap pointers: TBI puts 0xb4 in the top byte of every malloc()
+// result (MTE, when on, puts a tag there too). The kernel's
+// copy_{from,to}_user_nofault() now range-check the raw address with
+// __access_ok() (6.1.y since ~6.1.150, 6.12, 6.18), which rejects every
+// tagged pointer. The ASN1_STRING and its data come from BoringSSL's malloc,
+// so the first build could not read a single one ("cannot read the
+// ASN1_STRING") and never patched anything. Range-check the untagged address
+// here, then access through the original pointer: the arm64 uaccess routines
+// keep the tag (they only clear bit 55), so an MTE process stays tag-correct.
+#ifdef TASK_SIZE_MAX
+#define USER_TOP TASK_SIZE_MAX
+#else
+#define USER_TOP (UL(1) << VA_BITS)              // 5.10 has no TASK_SIZE_MAX
+#endif
+
+static bool user_range_ok(unsigned long uaddr, size_t n)
+{
+	unsigned long a = untagged_addr(uaddr);
+	return n <= USER_TOP && a <= USER_TOP - n;
+}
+
+static int peek_user(void *dst, unsigned long uaddr, size_t n)
+{
+	unsigned long left;
+	if (!uaddr || !user_range_ok(uaddr, n))
+		return -EFAULT;
+	pagefault_disable();
+	left = __copy_from_user_inatomic(dst, (const void __user *)uaddr, n);
+	pagefault_enable();
+	return left ? -EFAULT : 0;
+}
+
+static int poke_user(unsigned long uaddr, const void *src, size_t n)
+{
+	unsigned long left;
+	if (!uaddr || !user_range_ok(uaddr, n))
+		return -EFAULT;
+	pagefault_disable();
+	left = __copy_to_user_inatomic((void __user *)uaddr, src, n);
+	pagefault_enable();
+	return left ? -EFAULT : 0;
+}
+
 // ---- the Duck-only check (atomic context) ---------------------------------
 // argv[0] must be exactly TARGET_PKG: the same bytes AND the NUL right after.
 static bool cmdline_is_target(void)
@@ -281,7 +325,7 @@ static bool cmdline_is_target(void)
 	start = READ_ONCE(mm->arg_start);
 	if (!start)
 		return false;
-	if (copy_from_user_nofault(buf, (void __user *)start, sizeof(buf)))
+	if (peek_user(buf, start, sizeof(buf)))
 		return false;
 	return buf[sizeof(buf) - 1] == '\0' &&
 	       !memcmp(buf, TARGET_PKG, sizeof(buf) - 1);
@@ -375,6 +419,7 @@ static const char * const hit_name[] = {
 };
 struct hit_info {
 	enum hit_result result;
+	unsigned long ptr;                       // x0 (the ASN1_STRING*), as passed
 	int len;                                 // ASN1_STRING->length, when read
 	int nhead;                               // bytes of head[] filled
 	unsigned char head[8];                   // first bytes of the value
@@ -404,14 +449,15 @@ static void rkpvb_patch_hit(struct pt_regs *regs, struct hit_info *hi)
 
 	hi->result = HIT_BAD_PTR;
 	obj = regs->regs[0];                     // x0 = ASN1_STRING*
-	if (!obj || copy_from_user_nofault(&st, (void __user *)obj, sizeof(st)))
+	hi->ptr = obj;
+	if (peek_user(&st, obj, sizeof(st)))
 		return;
 	hi->len = st.length;
 	hi->result = HIT_SIZE;
 	if (st.length <= 0 || st.length > (int)sizeof(kbuf) || !st.data)
 		return;
 	hi->result = HIT_READ_FAIL;
-	if (copy_from_user_nofault(kbuf, (void __user *)st.data, st.length))
+	if (peek_user(kbuf, st.data, st.length))
 		return;
 	hi->nhead = min_t(int, st.length, (int)sizeof(hi->head));
 	memcpy(hi->head, kbuf, hi->nhead);
@@ -422,12 +468,12 @@ static void rkpvb_patch_hit(struct pt_regs *regs, struct hit_info *hi)
 		return;
 
 	hi->result = HIT_WRITE_FAIL;
-	if (copy_to_user_nofault((void __user *)st.data, kbuf, newlen))
+	if (poke_user(st.data, kbuf, newlen))
 		return;
 	hi->result = newlen != st.length ? HIT_GREEN : HIT_KEY8_HIDDEN;
 	if (newlen != st.length) {               // tell conscrypt the new size
 		int nl = newlen;
-		if (copy_to_user_nofault((void __user *)obj, &nl, sizeof(nl)))
+		if (poke_user(obj, &nl, sizeof(nl)))
 			hi->result = HIT_WRITE_FAIL;
 	}
 }
@@ -444,8 +490,8 @@ static void rkpvb_bp_handler(struct perf_event *bp,
 	rkpvb_step_over(regs);                   // always: move the thread on
 
 	if (debug && __ratelimit(&hit_rs))
-		pr_info(RKPVB_TAG "hit pid=%d tid=%d len=%d head=%*phN: %s\n",
-			current->tgid, current->pid, hi.len, hi.nhead, hi.head,
+		pr_info(RKPVB_TAG "hit pid=%d tid=%d x0=%lx len=%d head=%*phN: %s\n",
+			current->tgid, current->pid, hi.ptr, hi.len, hi.nhead, hi.head,
 			hit_name[hi.result]);
 }
 
@@ -577,7 +623,11 @@ static int kp_commit_creds(struct kprobe *p, struct pt_regs *regs)
 	struct cred *new = (struct cred *)regs->regs[0];
 	if (!new || READ_ONCE(shutting_down))
 		return 0;
-	if (appid_is_duck(new->uid)) {
+	// Only a process that TAKES Duck's uid here (a zygote child or USAP being
+	// specialised from root) is new to us. Every execve() also commits creds,
+	// and Duck runs dozens of shell helpers that keep its uid: tracking those
+	// would only crowd the table, since their argv[0] is never Duck's.
+	if (appid_is_duck(new->uid) && !appid_is_duck(current_cred()->uid)) {
 		set_tgid_state(current->tgid, proc_born(current), 'U');
 		queue_arm(current);
 		dlog("tracking pid=%d (uid %u)\n", current->tgid, __kuid_val(new->uid));

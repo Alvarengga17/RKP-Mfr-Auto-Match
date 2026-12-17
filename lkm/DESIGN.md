@@ -67,6 +67,21 @@ skipped correctly. It changes nothing when it meets what it cannot measure
 (indefinite lengths, nesting deeper than 16). `tests/rkpvb_cbor.test.sh` builds
 the same header on the host and runs it against real-shaped maps.
 
+### Reading Duck's memory: tagged pointers
+
+Android tags heap pointers: with TBI every `malloc()` result carries `0xb4` in
+its top byte (with MTE, a tag there too). The kernel's
+`copy_{from,to}_user_nofault()` range-check the raw address with
+`__access_ok()` on current kernels (6.1.y since about 6.1.150, 6.12, 6.18), and
+that rejects every tagged pointer. The `ASN1_STRING` and its data come from
+BoringSSL's `malloc`, so a build using those helpers hit the breakpoint, passed
+the Duck check, and then failed every read (`cannot read the ASN1_STRING` with
+`debug=1`). The object therefore uses its own `peek_user()`/`poke_user()`:
+range-check the untagged address (`untagged_addr()`), then copy with
+`__copy_{from,to}_user_inatomic()` under `pagefault_disable()` through the
+original pointer. The arm64 uaccess routines only clear bit 55, keeping the
+tag, so a process with MTE on stays tag-correct.
+
 ### Stepping past the breakpoint
 
 A breakpoint exception is taken *before* the instruction runs, and arm64 has no
@@ -129,7 +144,7 @@ Duck pid can never inherit Duck's `Y`.
 
 | hook | purpose |
 |------|---------|
-| kprobe `commit_creds` | a zygote child took an app uid matching `duck_uid`: track the process, queue a task_work that arms the (main) thread before it runs more user code |
+| kprobe `commit_creds` | a zygote child (or USAP) took an app uid matching `duck_uid` from another uid: track the process, queue a task_work that arms the (main) thread before it runs more user code. A commit that keeps Duck's uid (every `execve()` of Duck's many shell helpers) is ignored |
 | kprobe `wake_up_new_task` | a new thread (not a new process) of a tracked process: queue a task_work so it self-arms before it runs |
 | module init | hot load while Duck is already running: track every live process with Duck's appid and arm each of their threads (up to 512) |
 | arm time | dead armed entries are reaped here (process context), bounding memory without an exit hook; a thread is never armed twice |
