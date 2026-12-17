@@ -181,6 +181,25 @@ MODULE_PARM_DESC(debug, "verbose logging");
 
 #define dlog(fmt, ...) do { if (debug) pr_info(RKPVB_TAG fmt, ##__VA_ARGS__); } while (0)
 
+// How many vb_state rewrites Duck has received since load: read-only proof
+// that the patch is applied, shown by the WebUI next to the real value
+// ("orange, Duck sees green"). Writing it is refused.
+static atomic_t patched_count = ATOMIC_INIT(0);
+static int patched_get(char *buf, const struct kernel_param *kp)
+{
+	return scnprintf(buf, PAGE_SIZE, "%d\n", atomic_read(&patched_count));
+}
+static int patched_set(const char *val, const struct kernel_param *kp)
+{
+	return -EPERM;
+}
+static const struct kernel_param_ops patched_ops = {
+	.set = patched_set,
+	.get = patched_get,
+};
+module_param_cb(patched, &patched_ops, NULL, 0444);
+MODULE_PARM_DESC(patched, "vb_state rewrites Duck received since load (read-only)");
+
 static bool shutting_down;
 
 // ---- process-state table (touched from atomic handlers: spinlock only) -----
@@ -488,6 +507,8 @@ static void rkpvb_bp_handler(struct perf_event *bp,
 
 	rkpvb_patch_hit(regs, &hi);              // never changes control flow
 	rkpvb_step_over(regs);                   // always: move the thread on
+	if (hi.result == HIT_GREEN || hi.result == HIT_KEY8_HIDDEN)
+		atomic_inc(&patched_count);
 
 	if (debug && __ratelimit(&hit_rs))
 		pr_info(RKPVB_TAG "hit pid=%d tid=%d x0=%lx len=%d head=%*phN: %s\n",

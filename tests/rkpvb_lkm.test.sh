@@ -81,6 +81,18 @@ for f in vb_lkm_auto vb_lkm_boot vb_lkm_guard; do
   grep -q "/data/adb/rkp_mfr_auto.$f" module/uninstall.sh && echo "ok   uninstall removes $f" || { echo "FAIL uninstall must remove $f"; fail=1; }
 done
 
+# --- loaded: status reports how many rewrites Duck got (the WebUI's "orange -> green for Duck") ----------------------
+printf 'rkpvb 40960 0 - Live 0x0000000000000000\n' > "$T/modules"
+mkdir -p "$T/params" && echo 3 > "$T/params/patched"
+out=$(RKPVB_TEST_PROC_MODULES="$T/modules" RKPVB_TEST_PARAMS="$T/params" RKPVB_TEST_PKGDIR="$T/duck" sh "$SH" status 2>&1)
+has "status: loaded" "$out" "RKPVB_STATE=loaded"
+has "status: rewrites since load" "$out" "RKPVB_PATCHED=3"
+rm -f "$T/params/patched"
+out=$(RKPVB_TEST_PROC_MODULES="$T/modules" RKPVB_TEST_PARAMS="$T/params" RKPVB_TEST_PKGDIR="$T/duck" sh "$SH" status 2>&1)
+if printf '%s' "$out" | grep -q 'RKPVB_PATCHED'; then echo "FAIL an object without the counter must not report one"; fail=1; else echo "ok   no counter line for an older object"; fi
+grep -q 'module_param_cb(patched' lkm/kernel/rkpvb.c && grep -q 'return -EPERM' lkm/kernel/rkpvb.c \
+  && echo "ok   kernel counter is read-only" || { echo "FAIL kernel must expose a read-only patched counter"; fail=1; }
+
 # --- with Duck present but no GKI KMI (host has no android-* uname) -----------
 out=$(RKPVB_TEST_PKGDIR="$T/duck" sh "$SH" load 2>&1)
 check "Duck present, no KMI -> no-kmi" "$out" "RKPVB_STATE=no-kmi"

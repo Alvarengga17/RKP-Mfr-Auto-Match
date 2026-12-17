@@ -87,6 +87,8 @@ What the rows say:
 | skipped | `boot-guard` | The previous boot died while loading it; load at boot was turned off. |
 | not tried yet | `none` | Load at boot is on but has not run since it was turned on; reboot. |
 
+**How to tell it works.** The Keybox card on Home then shows the real value next to what Duck reads — `orange → green for Duck` (`red → hidden for Duck`) — and its note counts the rewrites Duck has received since the object loaded (`RKPVB_PATCHED` in `status`, from the object's read-only `patched` parameter). `0` only means Duck has not read the certificate since then: open it or scan again.
+
 The breakpoint is EL0-only and set on Duck's threads alone; on every hit the kernel object patches the value (in Duck's main process only) and then steps the thread past the breakpoint the same way the kernel does for its own breakpoints, so Duck runs on normally. `debug=1` (`rkpvb_lkm.sh load 1`) logs arming and each patch to `dmesg` with the `rkpvb:` prefix.
 
 From a shell you can do the same: `su -c 'sh /data/adb/modules/rkp_mfr_auto/rkpvb_lkm.sh load'` (also `status` / `unload`; `load 1` for verbose `dmesg`).

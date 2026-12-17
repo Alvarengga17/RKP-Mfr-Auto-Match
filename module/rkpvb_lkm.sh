@@ -21,7 +21,7 @@
 #   boot                load at boot (service.sh, only when the user turned it on):
 #                       retries, records the result, bootloop guard - see cmd_boot
 #   unload              rmmod the object
-#   status              RKPVB_* lines: KMI, ko, loaded, uid, load-at-boot and its last result
+#   status              RKPVB_* lines: KMI, ko, loaded, rewrites since load, uid, load at boot and its last result
 #
 # Hot (un)load: load and unload may be run at any time after boot; the object
 # arms Duck's threads at once (and every new one) and a plain unload removes it
@@ -64,7 +64,9 @@ detect_abi() {
   esac
 }
 
-is_loaded() { grep -q "^$MODNAME " /proc/modules 2>/dev/null; }
+PROC_MODULES="${RKPVB_TEST_PROC_MODULES:-/proc/modules}"
+PARAMS="${RKPVB_TEST_PARAMS:-/sys/module/$MODNAME/parameters}"
+is_loaded() { grep -q "^$MODNAME " "$PROC_MODULES" 2>/dev/null; }
 
 # Duck's uid. Empty if Duck is not installed.
 # /data/system/packages.list and the device-encrypted /data/user_de/0/<pkg> can be
@@ -210,7 +212,13 @@ cmd_status() {
   fi
   if [ -n "$RKPVB_TEST" ]; then echo "RKPVB_STATE=test"; return 0; fi
   _uid=$(resolve_uid); echo "RKPVB_UID=${_uid:-none}"
-  is_loaded && echo "RKPVB_STATE=loaded" || echo "RKPVB_STATE=off"
+  if is_loaded; then
+    echo "RKPVB_STATE=loaded"
+    # rewrites Duck got since load (absent on objects older than this counter)
+    if [ -r "$PARAMS/patched" ]; then echo "RKPVB_PATCHED=$(cat "$PARAMS/patched" 2>/dev/null)"; fi
+  else
+    echo "RKPVB_STATE=off"
+  fi
 }
 
 case "$1" in

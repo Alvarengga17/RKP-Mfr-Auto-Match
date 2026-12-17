@@ -386,6 +386,9 @@
     .pill.ok { background: var(--ok-soft); color: var(--ok); }
     .pill.warn { background: var(--warn-soft); color: var(--warn); }
     .pill.info { background: var(--info-soft); color: var(--text-muted); }
+    .vb-to { color: var(--text-muted); font-weight: 400; margin: 0 4px; }
+    .vb-for { color: var(--text-muted); font-size: 11px; font-weight: 400; margin-left: 4px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
 
     .app-list {
       display: flex;
@@ -1506,6 +1509,10 @@
       "kv.rkpMfr": "RKP map[3]",
       "kv.rkpVb": "RKP map[8] boot state",
       "vb.none": "not recorded",
+      "vb.forDuck": "for Duck",
+      "vb.hidden": "hidden",
+      "vb.spoofed": "Real boot state: {real}. Duck Detector sees {seen}: the kernel patch rewrites it in Duck's process only, {n}× since it loaded. The real value and every other app are unchanged.",
+      "vb.spoofedWait": "Real boot state: {real}. The kernel patch is loaded and Duck Detector will see {seen} the next time it reads the certificate (open Duck or scan again). The real value and every other app are unchanged.",
       "vb.note": "This keybox's RKP certificate records the boot state \"{state}\". Google's RKP server signed it in when the phone this key came from was provisioned. Duck Detector checks that signature and, since its 16 Dec 2026 update, warns \"RKP verified boot\" for anything but green. The signed value cannot be changed, so a keybox whose RKP certificate records green, or no boot state, is the clean fix; the option below only changes what Duck reads, in Duck's process.",
       "lkm.title": "Green the boot state for Duck only (kernel)",
       "lkm.desc": "A kernel object sets a CPU hardware breakpoint on Duck Detector's threads alone and rewrites the boot state it reads to \"green\" — no code or GOT bytes change, so Duck's hook scans see nothing. It is locked to Duck Detector and cannot be aimed at any other app or change the real device state. Build the module first (CI) so the kernel object for your device is bundled.",
@@ -1851,6 +1858,10 @@
       "kv.rkpMfr": "RKP map[3]",
       "kv.rkpVb": "RKP map[8] 启动状态",
       "vb.none": "未记录",
+      "vb.forDuck": "仅 Duck",
+      "vb.hidden": "已隐藏",
+      "vb.spoofed": "真实启动状态：{real}。Duck Detector 看到的是 {seen}：内核补丁仅在 Duck 进程内改写它，加载以来已改写 {n} 次。真实值和其他所有应用都不受影响。",
+      "vb.spoofedWait": "真实启动状态：{real}。内核补丁已加载，Duck Detector 下次读取证书时（打开 Duck 或重新扫描）将看到 {seen}。真实值和其他所有应用都不受影响。",
       "vb.note": "此密钥库的 RKP 证书记录的启动状态为“{state}”。这是该密钥所属手机在配置时由 Google 的 RKP 服务器签入证书的。Duck Detector 会校验该签名，并自 2026 年 12 月 16 日的更新起，对非 green 的值显示“RKP verified boot”警告。已签名的值无法被修改，记录为 green（或未记录启动状态）的密钥库才是干净的解决方案；下面的选项只改变 Duck 进程内读到的值。",
       "lkm.title": "仅为 Duck 伪装启动状态（内核）",
       "lkm.desc": "内核模块仅在 Duck Detector 的线程上设置 CPU 硬件断点，把它读到的启动状态改写为“green”——不改动任何代码或 GOT 字节，因此 Duck 的 hook 扫描无法发现。它被锁定到 Duck Detector，无法指向其他应用，也不改变设备的真实状态。请先通过 CI 构建模块，使适配你设备的内核对象被打包进来。",
@@ -2537,26 +2548,13 @@
       document.getElementById("ksModuleVal").textContent = ksModule || t("common.none");
       // map[8]: the Verified Boot state the keybox's RKP certificate was provisioned with, signed by Google's RKP
       // server. Duck Detector warns about anything but green; a signed value cannot be changed on the phone (RKP-07).
-      var rkpVb = String(data.RKP_VB || "").toLowerCase();
-      var vbRow = document.getElementById("kbVbRow"), vbNote = document.getElementById("vbNote");
-      var vbEl = dyn(document.getElementById("kbVb"));
-      if (isRkp && rkpMfr) {
-        vbRow.style.display = "";
-        vbEl.innerHTML = rkpVb
-          ? '<span class="pill ' + (rkpVb === "green" ? "ok" : "warn") + '">' + escapeHtml(rkpVb) + "</span>"
-          : '<span class="pill info">' + escapeHtml(t("vb.none")) + "</span>";
-      } else {
-        vbRow.style.display = "none";
-      }
+      vbReal = isRkp && rkpMfr ? String(data.RKP_VB || "").toLowerCase() || "none" : "";
+      renderVb();
       var lkmPanel = document.getElementById("lkmPanel");
-      if (isRkp && rkpMfr && rkpVb && rkpVb !== "green") {
-        dyn(document.getElementById("vbNoteText")).textContent = t("vb.note", { state: rkpVb });
-        dyn(document.getElementById("vbHelp")).textContent = t("err.help", { code: "RKP-07" });
-        vbNote.style.display = "";
+      if (vbReal && vbReal !== "none" && vbReal !== "green") {
         lkmPanel.style.display = "";
         loadLkmStatus();
       } else {
-        vbNote.style.display = "none";
         lkmPanel.style.display = "none";
       }
       var attestNote = document.getElementById("attestNote");
@@ -4050,7 +4048,36 @@
   document.getElementById("updHelpBtn").addEventListener("click", function () { openExternalUrl(helpUrl(this.getAttribute("data-code") || "")); });
   // the help link sits inside the status banner, whose taps unlock the developer option: keep them apart
   document.getElementById("statusHelp").addEventListener("click", function (e) { e.stopPropagation(); if (bannerCode) openExternalUrl(helpUrl(bannerCode)); });
-  document.getElementById("vbHelp").addEventListener("click", function () { openExternalUrl(helpUrl("RKP-07")); });
+  document.getElementById("vbHelp").addEventListener("click", function () { openExternalUrl(helpUrl(lkmSt.STATE === "loaded" ? "RKP-08" : "RKP-07")); });
+
+  // --- RKP map[8] on the Keybox card: the real value, and what Duck reads once the kernel patch is loaded ---
+  var vbReal = "";     // the keybox's map[8], lower case; "none" = not recorded; "" = not an RKP keybox
+  var lkmSt = {};      // the last `rkpvb_lkm.sh status` (STATE, PATCHED, AUTO, BOOT, ...)
+  function renderVb() {
+    var row = document.getElementById("kbVbRow"), el = dyn(document.getElementById("kbVb"));
+    var note = document.getElementById("vbNote");
+    if (!vbReal) { row.style.display = "none"; note.style.display = "none"; return; }
+    row.style.display = "";
+    if (vbReal === "none") {
+      el.innerHTML = '<span class="pill info">' + escapeHtml(t("vb.none")) + "</span>";
+      note.style.display = "none";
+      return;
+    }
+    var real = '<span class="pill ' + (vbReal === "green" ? "ok" : "warn") + '">' + escapeHtml(vbReal) + "</span>";
+    if (vbReal === "green") { el.innerHTML = real; note.style.display = "none"; return; }
+    // Not green. With the kernel patch loaded Duck reads green ("red" has no room: key 8 is hidden instead).
+    var spoofed = lkmSt.STATE === "loaded";
+    var seen = vbReal === "red" ? t("vb.hidden") : "green";
+    el.innerHTML = spoofed
+      ? real + '<span class="vb-to">&rarr;</span><span class="pill ok">' + escapeHtml(seen) + '</span><span class="vb-for">' + escapeHtml(t("vb.forDuck")) + "</span>"
+      : real;
+    var n = parseInt(lkmSt.PATCHED || "", 10);
+    dyn(document.getElementById("vbNoteText")).textContent = !spoofed ? t("vb.note", { state: vbReal })
+      : n > 0 ? t("vb.spoofed", { real: vbReal, seen: seen, n: n })
+      : t("vb.spoofedWait", { real: vbReal, seen: seen });
+    dyn(document.getElementById("vbHelp")).textContent = t("err.help", { code: spoofed ? "RKP-08" : "RKP-07" });
+    note.style.display = "";
+  }
 
   // --- Duck-only boot-state LKM control (shown under the Keybox card when vb_state is not green) ---
   function lkmStateLabel(state) {
@@ -4069,6 +4096,8 @@
         var m = ln.match(/^RKPVB_([A-Z]+)=(.*)$/);
         if (m) st[m[1]] = m[2].trim();
       });
+      lkmSt = st;
+      renderVb();
       dyn(document.getElementById("lkmStatus")).textContent = lkmStateLabel(st.STATE || "");
       // the load-at-boot flag on its toggle, and what the last boot load did: nobody sees that run's output
       document.getElementById("lkmAutoToggle").checked = st.AUTO === "1";

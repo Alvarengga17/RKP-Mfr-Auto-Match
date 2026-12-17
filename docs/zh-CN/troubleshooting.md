@@ -87,6 +87,8 @@ WebUI 中的每个错误都有一个代码。错误提示会在末尾显示它�
 | 已跳过 | `boot-guard` | 上次开机在加载时崩溃；已关闭开机加载。 |
 | 尚未尝试 | `none` | 已开启开机加载，但开启后尚未运行过；请重启。 |
 
+**如何确认生效。** 首页的密钥库卡片会在真实值旁显示 Duck 读到的值——`orange → green 仅 Duck`（`red → 已隐藏 仅 Duck`）——其说明会统计对象加载以来 Duck 收到的改写次数（`status` 中的 `RKPVB_PATCHED`，来自对象的只读参数 `patched`）。`0` 仅表示此后 Duck 尚未读取证书：打开 Duck 或重新扫描即可。
+
 断点仅作用于 EL0，且只设置在 Duck 的线程上；每次命中时，内核对象修补该值（仅在 Duck 主进程中），然后以内核处理自身断点的同样方式让线程越过断点，因此 Duck 照常运行。`debug=1`（`rkpvb_lkm.sh load 1`）会把设置断点和每次修补记录到带 `rkpvb:` 前缀的 `dmesg` 中。
 
 在 shell 中也可以做同样的事：`su -c 'sh /data/adb/modules/rkp_mfr_auto/rkpvb_lkm.sh load'`（还有 `status` / `unload`；`load 1` 输出详细 `dmesg`）。
