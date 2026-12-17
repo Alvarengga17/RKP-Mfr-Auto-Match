@@ -779,7 +779,9 @@ ks_display_name() {
   nm=""
   au=""
   uj=""
+  ver=""
   if [ -f "$prop" ]; then
+    ver=$(grep -iE '^version=' "$prop" 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d '\r')
     nm=$(grep -iE '^name=' "$prop" 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d '\r|;' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
     au=$(grep -iE '^author=' "$prop" 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d '\r|;' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
     uj=$(grep -iE '^updateJson=' "$prop" 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
@@ -797,6 +799,12 @@ ks_display_name() {
       ;;
   esac
 
+  # An unmodified Canary build of upstream (version "...-Canary", such as the daily OhMyKeymint Canary): only its version
+  # and update link differ, so it is credited to upstream's author (module.prop's author), not to the account whose
+  # update link it carries.
+  canary=0
+  case "$ver" in *-[Cc]anary) canary=1 ;; esac
+
   # Check if owner or trailing author differs from canonical upstream
   tag=""
   if [ -n "$owner" ]; then
@@ -809,7 +817,7 @@ ks_display_name() {
       TEESimulator:jingmatrix) is_up=1 ;;
       TEESimulatorRS:enginex0|TEESimulatorRS:jingmatrix|TEESimulatorRS:teesimulator|TEESimulatorRS:engstk) is_up=1 ;;
     esac
-    [ "$is_up" = "0" ] && tag="$owner"
+    [ "$is_up" = "0" ] && [ "$canary" = "0" ] && tag="$owner"
   fi
 
   if [ -z "$tag" ] && [ -n "$au" ]; then
@@ -824,7 +832,8 @@ ks_display_name() {
       TEESimulator:jingmatrix) is_up=1 ;;
       TEESimulatorRS:enginex0|TEESimulatorRS:jingmatrix|TEESimulatorRS:engstk) is_up=1 ;;
     esac
-    [ "$is_up" = "0" ] && [ -n "$last_au" ] && tag="$last_au"
+    # a fork credits its own author; a Canary build of upstream credits upstream's
+    if [ -n "$last_au" ] && { [ "$is_up" = "0" ] || [ "$canary" = "1" ]; }; then tag="$last_au"; fi
   fi
 
   if [ -n "$tag" ]; then
