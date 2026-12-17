@@ -5,6 +5,11 @@ ui_print "- Installing RKP Manufacturer Auto-Match (Zygisk)"
 set_perm "$MODPATH/post-fs-data.sh" 0 0 0755
 set_perm "$MODPATH/service.sh" 0 0 0755
 set_perm "$MODPATH/backup.sh" 0 0 0755
+# The kernel patch's loader and helpers run as programs. A zip packed without exec bits (a CI test build) leaves them
+# 0644; the hot install below copies lkm/ with these modes.
+for _b in "$MODPATH/lkm/lkmloader" "$MODPATH"/lkm/helper/*/rkpvb_va "$MODPATH"/lkm/helper/*/rkpvb_jstr; do
+  if [ -f "$_b" ]; then set_perm "$_b" 0 0 0755; fi
+done
 # Any install brings the module up to date: drop the "update available" note on the module card
 # and remove legacy files from world-searchable /dev and /data/local/tmp paths.
 rm -f /data/adb/rkp_mfr_auto.update.note /data/adb/rkp_mfr_auto.update_cache.json \

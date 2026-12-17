@@ -102,6 +102,22 @@ check "mfr-test: the companion leaves it to the object" "$(tr '\n' ' ' < "$ADB/r
 has "mfr-test: a value of another size class" "$(env RKPVB_TEST_ADB="$ADB" RKPVB_TEST_JSTR="$T/jstr" RKPVB_TEST_PKGLIST="$T/pl" RKPVB_TEST_PARAMS="$P" \
   RKPVB_TEST_PROC_MODULES="$T/mods" RKPVB_TEST=1 RKPVB_TEST_ZYGOTE=1654 sh module/rkpvb_lkm.sh mfr-test com.app.one RKPtest-long-value)" "RKPVB_MFR_TEST=does-not-fit"
 has "mfr-test: a value with a separator" "$(env RKPVB_TEST_ADB="$ADB" RKPVB_TEST_PROC_MODULES="$T/mods" RKPVB_TEST=1 sh module/rkpvb_lkm.sh mfr-test com.app.one 'a;b')" "RKPVB_MFR_TEST=bad-value"
+# a test build's zip has no exec bits: the helper arrives 0644 and must still run (it read as not-found before)
+mt() { env RKPVB_TEST_ADB="$ADB" RKPVB_TEST_JSTR="$1" RKPVB_TEST_PKGLIST="$T/pl" RKPVB_TEST_PARAMS="$P" \
+  RKPVB_TEST_PROC_MODULES="$T/mods" RKPVB_TEST=1 ${2:+RKPVB_TEST_ZYGOTE=$2} sh module/rkpvb_lkm.sh mfr-test com.eltavine.duckdetector RKPtest; }
+cp "$T/jstr" "$T/jstr644"; chmod 0644 "$T/jstr644"
+has "mfr-test: a helper without exec bits still runs" "$(mt "$T/jstr644" 1654)" "RKPVB_MFR_TEST=ok"
+[ -x "$T/jstr644" ] && echo "ok   mfr-test: the helper is made executable" || { echo "FAIL mfr-test must make the helper executable"; fail=1; }
+has "mfr-test: no helper" "$(mt "$T/none" 1654)" "RKPVB_MFR_TEST=no-helper"
+has "mfr-test: no zygote64" "$(mt "$T/jstr" "")" "RKPVB_MFR_TEST=no-zygote"
+printf '#!/bin/sh\necho "cannot read /proc/1654/mem: Permission denied" >&2\nprintf "JSTR_KLASS=0x707480e8\\nJSTR_FIND=not-found\\n"\n' > "$T/jstrnf"; chmod 755 "$T/jstrnf"
+o=$(mt "$T/jstrnf" 1654)
+has "mfr-test: nothing found" "$o" "RKPVB_MFR_TEST=not-found"
+has "mfr-test: says what the finder said" "$o" "RKPVB_MFR_TEST_FIND=not-found"
+has "mfr-test: and its error" "$o" "RKPVB_MFR_TEST_ERR=cannot read /proc/1654/mem: Permission denied"
+printf '#!/bin/sh\nexit 1\n' > "$T/jstrq"; chmod 755 "$T/jstrq"
+has "mfr-test: a finder that prints nothing" "$(mt "$T/jstrq" 1654)" "RKPVB_MFR_TEST_FIND=no-output"
+grep -q 'lkm/helper/\*/rkpvb_jstr' module/customize.sh && echo "ok   install marks the helpers executable" || { echo "FAIL customize.sh must set 0755 on the helpers"; fail=1; }
 grep -q 'rkp_mfr_auto.mfr_kmap' module/uninstall.sh && echo "ok   uninstall removes the coverage file" || { echo "FAIL uninstall.sh must remove mfr_kmap"; fail=1; }
 grep -q 'rkp_mfr_auto.vb_mfr_off' module/uninstall.sh && echo "ok   uninstall removes the switch" || { echo "FAIL uninstall.sh must remove vb_mfr_off"; fail=1; }
 

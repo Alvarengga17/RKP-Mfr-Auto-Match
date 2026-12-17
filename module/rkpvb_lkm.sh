@@ -250,6 +250,10 @@ SID_PKGS=" com.lingqing.trustattestor io.github.vvb2060.keyattestation "
 PROT_PKGS=" com.android.camera com.android.camera2 com.sec.android.app.camera com.oneplus.camera com.oplus.camera com.huawei.camera "
 CORE_PKGS=" com.google.android.gms com.google.android.gsf com.android.vending com.google.android.GoogleCamera "
 
+# The finder runs as a program. An install from a zip packed without exec bits (a CI test build) leaves it 0644, and
+# running it then fails with "Permission denied" (hidden by 2>/dev/null), which looked like "nothing found".
+jstr_ready() { [ -x "$JSTR" ] || chmod 0755 "$JSTR" 2>/dev/null; [ -f "$JSTR" ] && [ -x "$JSTR" ]; }
+
 mfr_step() { echo $(( (16 + ${#1} + 7) / 8 )); }
 mfr_list() { [ -r "$1" ] && sed 's/[[:space:]]*$//; /^#/d; /^$/d' "$1" | tr '\n' ' '; }
 
@@ -262,8 +266,7 @@ mfr_conf() {
   _R=$(head -n 1 "$ADB_DIR/rkp_mfr_auto.real_mfr" 2>/dev/null); _K=$(head -n 1 "$ADB_DIR/rkp_mfr_auto.mfr" 2>/dev/null)
   [ -n "$_R" ] && [ -n "$_K" ] && [ "$_R" != "$_K" ] || return 1
   case "$_R$_K" in *[\;,:=]*) return 1 ;; esac
-  [ -x "$JSTR" ] || chmod 0755 "$JSTR" 2>/dev/null
-  [ -f "$JSTR" ] || return 1
+  jstr_ready || return 1
   _md=$(prop ro.product.model); _dv=$(prop ro.product.device); _nm=$(prop ro.product.name); _hw=$(prop ro.hardware)
   # the two fields hold the keybox's or the real value, whichever the props had when zygote64 started
   _objs=""; _kl=""; _olds=""
@@ -358,12 +361,22 @@ cmd_mfr_test() {
   _u=$(awk -v p="$_p" '$1 == p { print $2; exit }' "${RKPVB_TEST_PKGLIST:-/data/system/packages.list}" 2>/dev/null)
   case "$_u" in ''|*[!0-9]*) echo "RKPVB_MFR_TEST=not-installed"; return 1 ;; esac
   _a=$((_u % 100000))
+  jstr_ready || { echo "RKPVB_MFR_TEST=no-helper"; return 1; }
   _z=$(pidof zygote64 2>/dev/null); _z=${RKPVB_TEST_ZYGOTE:-${_z%% *}}
+  case "$_z" in ''|*[!0-9]*) echo "RKPVB_MFR_TEST=no-zygote"; return 1 ;; esac
   _m=$(prop ro.product.manufacturer)
   [ "$(mfr_step "$_v")" = "$(mfr_step "$_m")" ] || { echo "RKPVB_MFR_TEST=does-not-fit"; return 1; }
-  _r=$("$JSTR" find "$_z" "$_m" "$(prop ro.product.model)" "$(prop ro.product.device)" "$(prop ro.product.name)" "$(prop ro.hardware)" 2>/dev/null)
+  _r=$("$JSTR" find "$_z" "$_m" "$(prop ro.product.model)" "$(prop ro.product.device)" "$(prop ro.product.name)" "$(prop ro.hardware)" 2>&1)
   _o=$(printf '%s\n' "$_r" | sed -n "s/^JSTR_FIELD=[^:]*:\([^:]*\):.*/\1:$_m/p" | tr '\n' ',' | sed 's/,$//')
-  [ -n "$_o" ] || { echo "RKPVB_MFR_TEST=not-found"; return 1; }
+  if [ -z "$_o" ]; then
+    # what the finder itself said (not-found: no String with that value; no-field: Strings, but none in Build's
+    # fields), and its first error line, if any
+    echo "RKPVB_MFR_TEST=not-found"
+    _f=$(kv_of JSTR_FIND "$_r"); echo "RKPVB_MFR_TEST_FIND=${_f:-no-output}"
+    _e=$(printf '%s\n' "$_r" | grep -v '^JSTR_' | grep . | head -n 1 | tr -cd '[:print:]' | cut -c1-200)
+    [ -z "$_e" ] || echo "RKPVB_MFR_TEST_ERR=$_e"
+    return 1
+  fi
   printf '%s\n' "zp=$_z;k=$(kv_of JSTR_KLASS "$_r");o=$_o;a=$_v;b=$_v;m=$_a:1" > "$PARAMS/mfr" || { echo "RKPVB_MFR_TEST=failed"; return 1; }
   printf 'zp=%s\n%s 1\n' "$_z" "$_a" > "$MFR_KMAP"
   echo "RKPVB_MFR_TEST=ok"
