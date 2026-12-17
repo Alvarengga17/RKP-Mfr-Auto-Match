@@ -106,7 +106,8 @@ fi
 case "$PKG" in ''|*[!A-Za-z0-9._]*) log "test: give a package name"; exit 1 ;; esac
 fits() { [ $(( (16 + ${#1} + 7) / 8 )) -eq $(( (16 + ${#OLD} + 7) / 8 )) ]; }
 if [ -z "$NEW" ]; then
-  for c in RKPtest RKPtest-mfr; do                   # a value that is plainly the test's in the app [ -n "$c" ] && [ "$c" != "$OLD" ] && fits "$c" && { NEW=$c; break; }; done
+  # a value that plainly comes from the test when the app shows it
+  for c in RKPtest RKPtest-mfr; do [ "$c" != "$OLD" ] && fits "$c" && { NEW=$c; break; }; done
 fi
 fits "$NEW" || { log "test: \"$NEW\" does not fit where \"$OLD\" is (lengths 1-8, 9-16, ... share a size)"; exit 1; }
 log "-- test: $PKG, \"$OLD\" -> \"$NEW\" --"
