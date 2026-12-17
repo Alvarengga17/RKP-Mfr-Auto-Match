@@ -1659,6 +1659,22 @@ if [ "$1" = "--save-log" ]; then
     ls -la "$MODDIR" "$MODDIR/zygisk" 2>/dev/null
     ls -la /data/adb/modules_update/rkp_mfr_auto 2>/dev/null && echo "(an update is staged)"
     echo ""
+    # The Duck-only boot-state kernel object (RKP-08): its state, load parameters and kernel log, which no other part of
+    # this log shows. With debug=1 (rkpvb_lkm.sh load 1) the kernel log has one line per breakpoint hit in Duck.
+    echo "=== Duck-only kernel patch (rkpvb) ==="
+    if [ -f "$MODDIR/rkpvb_lkm.sh" ]; then
+      sh "$MODDIR/rkpvb_lkm.sh" status 2>&1
+      echo "RKPVB_VA_NOW=$(sh "$MODDIR/rkpvb_lkm.sh" va 2>/dev/null)"
+      for p in bp_addr duck_uid debug; do
+        [ -r "/sys/module/rkpvb/parameters/$p" ] && echo "param $p=$(cat "/sys/module/rkpvb/parameters/$p" 2>/dev/null)"
+      done
+      ls -la "$MODDIR/lkm/ko" 2>/dev/null
+      echo "--- kernel log (rkpvb), last 150 lines"
+      dmesg 2>/dev/null | grep 'rkpvb' | tail -n 150
+    else
+      echo "(rkpvb_lkm.sh not installed)"
+    fi
+    echo ""
     echo "=== logcat since boot, filtered (this module, Zygisk, keystore, root manager), last 400 lines ==="
     if [ -n "$RKP_TEST_LOGCAT" ]; then cat "$RKP_TEST_LOGCAT"; else logcat -d -b main,system,crash -v threadtime 2>/dev/null; fi \
       | grep -iE 'rkp|mfr_auto|zygisk|keystore|keymint|attest|ksud|kernelsu|apatch|magisk|teesim|trickystore|omk' | tail -n 400

@@ -151,6 +151,7 @@
 #include <linux/rcupdate.h>
 #include <linux/thread_info.h>
 #include <linux/err.h>
+#include <linux/ratelimit.h>
 #include <asm/debug-monitors.h>
 #include <asm/hw_breakpoint.h>
 #include <asm/sysreg.h>
@@ -362,7 +363,24 @@ struct asn1_string_peek { int length; int type; unsigned long data; };
 
 #define PATCH_MAX 512   // the provisioning map is ~20-200 bytes
 
-static void rkpvb_patch_hit(struct pt_regs *regs)
+// What one hit did, for the debug=1 log line (one per hit, rate-limited).
+enum hit_result {
+	HIT_UNTRACKED, HIT_NOT_DUCK, HIT_BAD_PTR, HIT_SIZE, HIT_READ_FAIL,
+	HIT_NO_EDIT, HIT_GREEN, HIT_KEY8_HIDDEN, HIT_WRITE_FAIL,
+};
+static const char * const hit_name[] = {
+	"untracked process", "argv[0] is not Duck", "cannot read the ASN1_STRING",
+	"value size out of range", "cannot read the value", "no vb_state edit",
+	"vb_state -> green", "vb_state key 8 -> 9", "cannot write the value",
+};
+struct hit_info {
+	enum hit_result result;
+	int len;                                 // ASN1_STRING->length, when read
+	int nhead;                               // bytes of head[] filled
+	unsigned char head[8];                   // first bytes of the value
+};
+
+static void rkpvb_patch_hit(struct pt_regs *regs, struct hit_info *hi)
 {
 	struct asn1_string_peek st;
 	unsigned long obj;
@@ -373,8 +391,10 @@ static void rkpvb_patch_hit(struct pt_regs *regs)
 	u64 born = proc_born(current);
 	char state = tgid_state(tgid, born);
 
+	hi->result = HIT_UNTRACKED;
 	if (!state)
 		return;                              // not a process we track
+	hi->result = HIT_NOT_DUCK;
 	if (state != 'Y') {                      // not confirmed yet: check argv[0]
 		if (!cmdline_is_target())
 			return;
@@ -382,33 +402,51 @@ static void rkpvb_patch_hit(struct pt_regs *regs)
 		dlog("confirmed Duck pid=%d\n", tgid);
 	}
 
+	hi->result = HIT_BAD_PTR;
 	obj = regs->regs[0];                     // x0 = ASN1_STRING*
 	if (!obj || copy_from_user_nofault(&st, (void __user *)obj, sizeof(st)))
 		return;
+	hi->len = st.length;
+	hi->result = HIT_SIZE;
 	if (st.length <= 0 || st.length > (int)sizeof(kbuf) || !st.data)
 		return;
+	hi->result = HIT_READ_FAIL;
 	if (copy_from_user_nofault(kbuf, (void __user *)st.data, st.length))
 		return;
+	hi->nhead = min_t(int, st.length, (int)sizeof(hi->head));
+	memcpy(hi->head, kbuf, hi->nhead);
 
+	hi->result = HIT_NO_EDIT;
 	newlen = patch_vb(kbuf, st.length, &did_edit);
 	if (!did_edit)
 		return;
 
+	hi->result = HIT_WRITE_FAIL;
 	if (copy_to_user_nofault((void __user *)st.data, kbuf, newlen))
 		return;
+	hi->result = newlen != st.length ? HIT_GREEN : HIT_KEY8_HIDDEN;
 	if (newlen != st.length) {               // tell conscrypt the new size
 		int nl = newlen;
 		if (copy_to_user_nofault((void __user *)obj, &nl, sizeof(nl)))
-			dlog("could not shrink the length at 0x%lx\n", obj);
+			hi->result = HIT_WRITE_FAIL;
 	}
 }
+
+static DEFINE_RATELIMIT_STATE(hit_rs, 5 * HZ, 60);
 
 static void rkpvb_bp_handler(struct perf_event *bp,
 			     struct perf_sample_data *data,
 			     struct pt_regs *regs)
 {
-	rkpvb_patch_hit(regs);                   // never changes control flow
+	struct hit_info hi = { 0 };
+
+	rkpvb_patch_hit(regs, &hi);              // never changes control flow
 	rkpvb_step_over(regs);                   // always: move the thread on
+
+	if (debug && __ratelimit(&hit_rs))
+		pr_info(RKPVB_TAG "hit pid=%d tid=%d len=%d head=%*phN: %s\n",
+			current->tgid, current->pid, hi.len, hi.nhead, hi.head,
+			hit_name[hi.result]);
 }
 
 // ---- arming / freeing (process context: mutex OK) -------------------------
@@ -542,6 +580,7 @@ static int kp_commit_creds(struct kprobe *p, struct pt_regs *regs)
 	if (appid_is_duck(new->uid)) {
 		set_tgid_state(current->tgid, proc_born(current), 'U');
 		queue_arm(current);
+		dlog("tracking pid=%d (uid %u)\n", current->tgid, __kuid_val(new->uid));
 	}
 	return 0;
 }
