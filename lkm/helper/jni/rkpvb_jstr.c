@@ -15,9 +15,12 @@
 //
 // find reads the ART heap and boot image mappings of <pid> (zygote64): String objects holding the values, the String
 // class (the one most of them share), then every 32-bit static slot that points at a String holding <manufacturer>.
-// Build's static reference fields sit side by side in name order, so MANUFACTURER and MANUFACTURER_FOR_ATTESTATION
-// are followed within three slots by MODEL, and DEVICE, BRAND, PRODUCT, ... lie nearby: a slot with MODEL right after
-// it and at least one more Build value around it is reported as JSTR_FIELD=<slot>:<obj>:<neighbours>.
+// Build's static reference fields sit side by side in name order: ... BRAND, BRAND_FOR_ATTESTATION, ..., DEVICE, ...,
+// ID, MANUFACTURER, MANUFACTURER_FOR_ATTESTATION, [fields an OEM adds: two on HyperOS 3], MODEL, ... So the manufacturer
+// slots that come last before a MODEL slot (within 8 slots, the run of them nearest to it) are the two fields; BRAND
+// often holds the same text (Xiaomi, samsung) but lies further back, past DEVICE and the rest. Each one with at least
+// two more Build values around it is reported as JSTR_FIELD=<slot>:<obj>:<neighbours>; other references to a
+// manufacturer String as JSTR_OTHER.
 // check reads each slot in <pid> and says what it points at: the same String (and its value now) or another one (a
 // Zygisk module set the field: JSTR_SEEN=<slot>|replaced|<value>).
 // patch rewrites each String that its slot still points at and that still holds <old>, in place, through
@@ -180,27 +183,45 @@ static int value_of(uint32_t w)
 
 // ---- find: the slots that point at a manufacturer String, with their neighbours ----
 #define MAX_REFS 32
-struct ref { uint64_t slot; uint32_t obj; int score, model; };
+#define GAP 8                   // slots looked back from MODEL for the manufacturer fields
+struct ref { uint64_t slot; uint32_t obj; int score, field; };
 static struct ref refs[MAX_REFS];
 static int nrefs;
+// a reference to a manufacturer String at buf + off: kept once, with the number of other Build values around it
+static struct ref *note_ref(uint64_t base, const unsigned char *buf, size_t len, size_t off)
+{
+	uint64_t slot = base + off;
+	for (int k = 0; k < nrefs; k++) if (refs[k].slot == slot) return &refs[k];
+	if (nrefs >= MAX_REFS) return NULL;
+	int seen[MAX_VALUES] = { 0 }, score = 0;
+	for (int d = -WIN; d <= WIN; d++) {
+		long o = (long)off + d * 4;
+		if (!d || o < 0 || (size_t)o + 4 > len) continue;
+		int v = value_of(u32at(buf + o));
+		if (v > 0 && !seen[v]) { seen[v] = 1; score++; }
+	}
+	struct ref *r = &refs[nrefs++];
+	r->slot = slot; r->obj = u32at(buf + off); r->score = score; r->field = 0;
+	return r;
+}
 static void find_slots(uint64_t base, const unsigned char *buf, size_t len, void *ctx)
 {
 	(void)ctx;
 	for (size_t off = (4 - (base & 3)) & 3; off + 4 <= len; off += 4) {
-		uint32_t w = u32at(buf + off);
-		if (value_of(w) != 0) continue;
-		uint64_t slot = base + off;
-		int seen[MAX_VALUES] = { 0 }, score = 0, model = 0, dup = 0;
-		for (int d = -WIN; d <= WIN; d++) {
-			long o = (long)off + d * 4;
-			if (!d || o < 0 || (size_t)o + 4 > len) continue;
-			int v = value_of(u32at(buf + o));
-			if (v <= 0) continue;
-			if (v == 1 && d >= 1 && d <= 3) model = 1;      // MODEL right after MANUFACTURER(_FOR_ATTESTATION)
-			if (!seen[v]) { seen[v] = 1; score++; }
+		int v0 = value_of(u32at(buf + off));
+		if (v0 == 0) note_ref(base, buf, len, off);
+		if (v0 != 1) continue;
+		// a MODEL reference: the run of manufacturer references nearest before it are Build.MANUFACTURER and
+		// Build.MANUFACTURER_FOR_ATTESTATION
+		int got = 0;
+		for (int d = 1; d <= GAP && off >= (size_t)d * 4; d++) {
+			size_t o = off - (size_t)d * 4;
+			if (value_of(u32at(buf + o)) == 0) {
+				struct ref *r = note_ref(base, buf, len, o);
+				if (r) r->field = 1;
+				got = 1;
+			} else if (got) break;
 		}
-		for (int k = 0; k < nrefs && !dup; k++) dup = refs[k].slot == slot;
-		if (!dup && nrefs < MAX_REFS) { refs[nrefs].slot = slot; refs[nrefs].obj = w; refs[nrefs].score = score; refs[nrefs].model = model; nrefs++; }
 	}
 }
 
@@ -230,7 +251,7 @@ static int cmd_find(int pid, int argc, char **argv)
 	walk(find_slots, NULL);
 	int fields = 0, others = 0;
 	for (int k = 0; k < nrefs; k++) {
-		int field = refs[k].model && refs[k].score >= 2;
+		int field = refs[k].field && refs[k].score >= 2;
 		if (field) fields++; else if (others++ >= 8) continue;
 		printf("%s=0x%llx:0x%x:%d\n", field ? "JSTR_FIELD" : "JSTR_OTHER", (unsigned long long)refs[k].slot, refs[k].obj, refs[k].score);
 	}

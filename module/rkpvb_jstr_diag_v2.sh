@@ -1,23 +1,25 @@
 #!/system/bin/sh
-# rkpvb_jstr_diag_v1.sh - feasibility test: can the manufacturer spoof move into the kernel object?
+# rkpvb_jstr_diag_v2.sh - feasibility test: can the manufacturer spoof move into the kernel object?
+# v2: finds Build.MANUFACTURER as well as MANUFACTURER_FOR_ATTESTATION (v1 found only the second on HyperOS 3, where two
+#     fields sit between it and MODEL and BRAND holds the same text).
 #
 # Android sets Build.MANUFACTURER once, in zygote64, and every app inherits that String at the same address. If it can
 # be found there and rewritten in one app's own copy of the page, the kernel object can give each app its own
 # manufacturer at start, with no Zygisk code in the app. This script checks that on this phone. Nothing is changed
 # outside the one app the test mode names, and that app only until it is closed.
 #
-#   su -c sh /data/adb/modules/rkp_mfr_auto/rkpvb_jstr_diag_v1.sh              report (changes nothing)
-#   su -c sh /data/adb/modules/rkp_mfr_auto/rkpvb_jstr_diag_v1.sh test <pkg> [value]
+#   su -c sh /data/adb/modules/rkp_mfr_auto/rkpvb_jstr_diag_v2.sh              report (changes nothing)
+#   su -c sh /data/adb/modules/rkp_mfr_auto/rkpvb_jstr_diag_v2.sh test <pkg> [value]
 #        restart <pkg>, rewrite its Build manufacturer to <value> (default: a test value of the same length class),
 #        then see what it holds; open the app and look at the manufacturer it shows
 #
-# The result goes to /sdcard/Download/rkpvb_jstr_diag_v1.txt (also printed here).
+# The result goes to /sdcard/Download/rkpvb_jstr_diag_v2.txt (also printed here).
 MODE=${1:-report}; PKG=$2; NEW=$3
 MODDIR="${0%/*}"; [ -f "$MODDIR/module.prop" ] || MODDIR=/data/adb/modules/rkp_mfr_auto
 H="$MODDIR/lkm/helper/arm64-v8a/rkpvb_jstr"
-OUT=${JSTR_DIAG_OUT:-/sdcard/Download/rkpvb_jstr_diag_v1.txt}
-[ -d "${OUT%/*}" ] || OUT=/storage/emulated/0/Download/rkpvb_jstr_diag_v1.txt
-: > "$OUT" 2>/dev/null || OUT=/data/local/tmp/rkpvb_jstr_diag_v1.txt
+OUT=${JSTR_DIAG_OUT:-/sdcard/Download/rkpvb_jstr_diag_v2.txt}
+[ -d "${OUT%/*}" ] || OUT=/storage/emulated/0/Download/rkpvb_jstr_diag_v2.txt
+: > "$OUT" 2>/dev/null || OUT=/data/local/tmp/rkpvb_jstr_diag_v2.txt
 log() { printf '%s\n' "$*" | tee -a "$OUT"; }
 kv() { printf '%s\n' "$2" | sed -n "s/^$1=//p" | head -n 1; }
 
@@ -25,7 +27,7 @@ kv() { printf '%s\n' "$2" | sed -n "s/^$1=//p" | head -n 1; }
 [ -x "$H" ] || chmod 0755 "$H" 2>/dev/null
 [ -f "$H" ] || { log "rkpvb_jstr helper missing ($H): flash the test build of the feat/lkm-spoof branch"; exit 1; }
 
-log "== rkpvb_jstr_diag_v1 $(date '+%Y-%m-%d %H:%M:%S') mode=$MODE =="
+log "== rkpvb_jstr_diag_v2 $(date '+%Y-%m-%d %H:%M:%S') mode=$MODE =="
 log "module=$(sed -n 's/^version=//p' "$MODDIR/module.prop" 2>/dev/null)"
 log "android=$(getprop ro.build.version.release) sdk=$(getprop ro.build.version.sdk) kernel=$(uname -r) page=$(getconf PAGESIZE 2>/dev/null)"
 log "gc: uffd=$(getprop ro.dalvik.vm.enable_uffd_gc) uffd2=$(getprop persist.device_config.runtime_native_boot.enable_uffd_gc_2) heapsize=$(getprop dalvik.vm.heapsize)"
@@ -98,7 +100,7 @@ if [ "$MODE" != test ]; then
   rm -f "$OUT.ps"
   log "apps: $n, untouched (zygote's String): $same, set by a Zygisk module: $repl"
   log "VERDICT: found. Next: run the test mode on an app that shows the manufacturer, for example:"
-  log "  su -c sh $MODDIR/rkpvb_jstr_diag_v1.sh test <package>"
+  log "  su -c sh $MODDIR/rkpvb_jstr_diag_v2.sh test <package>"
   exit 0
 fi
 

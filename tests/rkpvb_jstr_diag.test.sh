@@ -1,5 +1,5 @@
 #!/bin/sh
-# rkpvb_jstr_diag_v1.sh end to end on the host: a fake zygote64 (a heap with Build's Strings and static slots) forks a
+# rkpvb_jstr_diag_v2.sh end to end on the host: a fake zygote64 (a heap with Build's Strings and static slots) forks a
 # fake app that inherits it at the same addresses, as Android's zygote does. Android's tools (getprop, pidof, ps, am,
 # monkey) are stand-ins on PATH. Report mode finds the fields and sees the app untouched; test mode rewrites the app's
 # copy only, and zygote keeps its value.
@@ -13,7 +13,7 @@ fail=0
 has() { if printf '%s' "$2" | grep -q -- "$3"; then echo "ok   $1"; else echo "FAIL $1: '$3' not in output"; fail=1; fi; }
 M="$T/mod"; mkdir -p "$M/lkm/helper/arm64-v8a" "$T/bin" "$T/dl"
 printf 'id=rkp_mfr_auto\nversion=test\n' > "$M/module.prop"
-cp module/rkpvb_jstr_diag_v1.sh "$M/"
+cp module/rkpvb_jstr_diag_v2.sh "$M/"
 "$CC" -std=c11 -O2 -o "$M/lkm/helper/arm64-v8a/rkpvb_jstr" lkm/helper/jni/rkpvb_jstr.c || { echo "FAIL helper"; exit 1; }
 cat > "$T/z.c" <<'C'
 #define _GNU_SOURCE
@@ -55,13 +55,13 @@ printf '#!/bin/sh\ncase "$1" in zygote64) echo %s ;; com.test.app) echo %s ;; *)
 printf '#!/bin/sh\necho "PID PPID NAME"\necho "%s %s com.test.app"\necho "1 0 init"\n' "$APP" "$Z" > "$T/bin/ps"
 printf '#!/bin/sh\nexit 0\n' > "$T/bin/am"; cp "$T/bin/am" "$T/bin/monkey"
 chmod 755 "$T/bin/"*
-run() { PATH="$T/bin:$PATH" JSTR_DIAG_OUT="$T/dl/rkpvb_jstr_diag_v1.txt" JSTR_TEST_ALL_ANON=1 sh "$M/rkpvb_jstr_diag_v1.sh" "$@"; }
+run() { PATH="$T/bin:$PATH" JSTR_DIAG_OUT="$T/dl/rkpvb_jstr_diag_v2.txt" JSTR_TEST_ALL_ANON=1 sh "$M/rkpvb_jstr_diag_v2.sh" "$@"; }
 
 o=$(run 2>&1)
 has "report: found in zygote64" "$o" 'found: old="Google"'
 has "report: both fields" "$o" "fields=0x40030020:0x40001000 0x40030024:0x40001040"
 has "report: the app holds zygote's String" "$o" "com.test.app: same|Google same|Google"
-has "report: written to the file" "$(cat "$T/dl/rkpvb_jstr_diag_v1.txt")" "VERDICT: found"
+has "report: written to the file" "$(cat "$T/dl/rkpvb_jstr_diag_v2.txt")" "VERDICT: found"
 o=$(run test com.test.app 2>&1)
 has "test: a value of the same size class" "$o" '"Google" -> "RKPtest"'
 has "test: the app reads it" "$o" "VERDICT: com.test.app reads \"RKPtest\""

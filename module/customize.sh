@@ -142,7 +142,7 @@ elif [ "$CAN_HOT_INSTALL" = "1" ]; then
   # the WebUI's file picker (kernel patch card: Install file, Make from a boot image file)
   [ -f "$MODPATH/filepick.sh" ] && cp -f "$MODPATH/filepick.sh" "$LIVE_DIR/filepick.sh"
   # the manufacturer-in-the-kernel feasibility test (feat/lkm-spoof)
-  [ -f "$MODPATH/rkpvb_jstr_diag_v1.sh" ] && cp -f "$MODPATH/rkpvb_jstr_diag_v1.sh" "$LIVE_DIR/rkpvb_jstr_diag_v1.sh"
+  [ -f "$MODPATH/rkpvb_jstr_diag_v2.sh" ] && cp -f "$MODPATH/rkpvb_jstr_diag_v2.sh" "$LIVE_DIR/rkpvb_jstr_diag_v2.sh"
   [ -f "$MODPATH/zygisk/src.sha256" ] && cp -f "$MODPATH/zygisk/src.sha256" "$LIVE_DIR/zygisk/src.sha256"
   # The RKP vb_state LKM (Duck Detector + picked apps): loader script + the ko/loader/helper assets.
   # Safe to hot-swap - they are only read when the user (re)loads the module.

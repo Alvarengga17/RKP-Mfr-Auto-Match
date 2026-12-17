@@ -10,7 +10,7 @@ LOCAL_LDFLAGS := -static
 include $(BUILD_EXECUTABLE)
 
 # rkpvb_jstr: Build.MANUFACTURER's String objects in zygote64 (the feasibility test for moving the manufacturer spoof
-# into the kernel object; rkpvb_jstr_diag_v1.sh). zygote64 only, so arm64 only.
+# into the kernel object; rkpvb_jstr_diag_v2.sh). zygote64 only, so arm64 only.
 ifeq ($(TARGET_ARCH_ABI),arm64-v8a)
 include $(CLEAR_VARS)
 LOCAL_MODULE := rkpvb_jstr
