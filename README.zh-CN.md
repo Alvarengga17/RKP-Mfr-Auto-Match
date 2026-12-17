@@ -5,9 +5,13 @@
 <h1 align="center">RKP 厂商自动匹配</h1>
 
 <p align="center">
-  <a href="https://github.com/Najip/RKP-Mfr-Auto-Match/releases"><img src="https://img.shields.io/github/v/release/Najip/RKP-Mfr-Auto-Match?include_prereleases&label=release" alt="release"></a>
+  <a href="https://github.com/Najip/RKP-Mfr-Auto-Match/releases/latest"><img src="https://img.shields.io/github/v/release/Najip/RKP-Mfr-Auto-Match?label=release&color=2ea043" alt="release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Najip/RKP-Mfr-Auto-Match" alt="license"></a>
   <img src="https://img.shields.io/badge/root-KernelSU%20%7C%20APatch%20%7C%20Magisk-3d85f8" alt="root">
+</p>
+
+<p align="center">
+  <a href="https://github.com/Najip/RKP-Mfr-Auto-Match/releases"><img src="https://img.shields.io/github/v/release/Najip/RKP-Mfr-Auto-Match?include_prereleases&filter=*-canary-*&label=canary&color=orange" alt="canary"></a>
 </p>
 
 <p align="center"><a href="README.md">English</a> | <a href="README.zh-CN.md">简体中文</a></p>

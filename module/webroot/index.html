@@ -3445,7 +3445,7 @@
 
   // ---- Updates (Settings). Three channels, all looked up in one press (one GitHub request, no login):
   //   release  newest full release        pre  newest release or pre-release (never the rolling canary)
-  //   canary   the newest CI build: a pre-release tagged vX.Y.Z-canary-<sha> (CI deletes the older ones)
+  //   canary   the newest CI build: a pre-release tagged vX.Y.Z-canary-<build> (CI deletes the older ones)
   // The zip is downloaded and installed by post-fs-data.sh --self-update (this repository's releases only).
   var UPD_KEY = "rkp_mfr_auto_upd_channel";
   var UPD_CHANNELS = ["release", "pre", "canary"];
@@ -3503,8 +3503,9 @@
     }
     return { url: "", size: 0, sha: "" };
   }
-  // canary: a pre-release tagged vX.Y.Z-canary-<sha> (CI keeps only the newest one) with one zip
-  // rkp-mfr-auto-canary-<vX.Y.Z>-<sha>.zip and "versionCode: N" in its notes. module.prop then says vX.Y.Z-canary-<sha>.
+  // canary: a pre-release tagged vX.Y.Z-canary-<build> (CI keeps only the newest one; older builds: vX.Y.Z-canary-<sha>-b<run>)
+  // with one zip rkp-mfr-auto-canary-<vX.Y.Z>-<sha>.zip and "versionCode: N" in its notes. module.prop says the same short
+  // version as the tag; an older canary's is vX.Y.Z-canary-<sha>.
   function canaryOf(rel) {
     if (!rel || rel.draft) return null;
     var a = rel.assets || [];
@@ -3513,7 +3514,8 @@
       if (mm) {
         var c = /^versionCode:\s*(\d+)\s*$/m.exec(String(rel.body || ""));
         var u = String(a[i].browser_download_url || "");
-        return { tag: mm[1] + "-canary-" + mm[2], code: c ? +c[1] : 0, zip: u.indexOf(UPD_DL) === 0 ? u : "", size: a[i].size || 0, sha: a[i].digest || "", url: rel.html_url || (REPO_URL + "/releases") };
+        var tg = String(rel.tag_name || "");
+        return { tag: /^v\d+\.\d+\.\d+-canary-\d+(\.\d+)?$/.test(tg) ? tg : mm[1] + "-canary-" + mm[2], code: c ? +c[1] : 0, zip: u.indexOf(UPD_DL) === 0 ? u : "", size: a[i].size || 0, sha: a[i].digest || "", url: rel.html_url || (REPO_URL + "/releases") };
       }
     }
     return null;
