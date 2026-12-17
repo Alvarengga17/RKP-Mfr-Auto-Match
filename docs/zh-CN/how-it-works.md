@@ -20,4 +20,4 @@
 
 如果密钥库不是 RKP（没有 `map[3]`），或手机已经匹配，则不会修改任何内容。
 
-同一次解析还会读取 `map[8]`，即密钥库 RKP 证书配置时记录的验证启动状态，并显示在密钥库卡片上。它只显示、不伪装：该值由 Google 的 RKP 服务器签入证书，因此记录为 `orange` 的密钥库无论手机上运行什么，都会保留 Duck Detector 的 **RKP verified boot** 警告（[RKP-07](troubleshooting.md#rkp-07)）。
+同一次解析还会读取 `map[8]`，即密钥库 RKP 证书配置时记录的验证启动状态，并显示在密钥库卡片上。已签名的值永远不会被修改：它由 Google 的 RKP 服务器签入证书，因此所有校验它的应用都看到真实值（[RKP-07](troubleshooting.md#rkp-07)）。可选的内核补丁只改变 Duck Detector 在自身进程中读到的值，此时密钥库卡片会同时显示两者：`orange → green 仅 Duck`（[RKP-08](troubleshooting.md#rkp-08)）。

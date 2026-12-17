@@ -886,31 +886,8 @@
         </div>
         <div id="attestNote" class="setting-desc" style="display:none;margin-top:10px;"></div>
         <div id="vbNote" class="setting-desc" style="display:none;margin-top:10px;"><span id="vbNoteText"></span>
-          <button type="button" id="vbHelp" class="status-help"></button></div>
-        <div id="lkmPanel" class="suggest-box" style="display:none;margin-top:10px;">
-          <div class="setting-title" data-i18n="lkm.title">Green the boot state for Duck only (kernel)</div>
-          <div class="setting-desc" data-i18n="lkm.desc"></div>
-          <div class="kv-row" style="margin-top:8px;">
-            <span class="kv-key" data-i18n="lkm.status">Kernel patch</span>
-            <span class="kv-val" id="lkmStatus">-</span>
-          </div>
-          <div class="kv-row" id="lkmBootRow" style="display:none;">
-            <span class="kv-key" data-i18n="lkm.boot">At last boot</span>
-            <span class="kv-val" id="lkmBoot">-</span>
-          </div>
-          <div style="display:flex;flex-wrap:wrap;gap:8px;margin:10px 0;">
-            <button type="button" class="btn-chip primary" id="lkmLoadBtn" data-i18n="lkm.load">Load now</button>
-            <button type="button" class="btn-chip" id="lkmUnloadBtn" data-i18n="lkm.unload">Unload</button>
-            <button type="button" id="lkmHelp" class="status-help"></button>
-          </div>
-          <div class="setting-row">
-            <div>
-              <div class="setting-title" data-i18n="lkm.auto">Load at every boot</div>
-              <div class="setting-desc" data-i18n="lkm.autoDesc"></div>
-            </div>
-            <label class="switch"><input type="checkbox" id="lkmAutoToggle" /><span class="slider"></span></label>
-          </div>
-        </div>
+          <button type="button" id="vbHelp" class="status-help"></button>
+          <div style="margin-top:8px;"><button type="button" class="btn-chip" id="vbLkmBtn" data-i18n="lkm.manage">Kernel patch settings</button></div></div>
       </div>
 
       <div class="card" id="appsCard">
@@ -1045,6 +1022,32 @@
       <div id="sbSettings" class="sb-card" style="display:none;" role="note">
         <div class="sb-title" data-i18n="sb.title">StrongBox detected on this phone</div>
         <div class="sb-body" data-i18n="sb.body">Your phone supports StrongBox (hardware-backed keystore). RKP Manufacturer Auto-Match only matches the manufacturer props to your keybox; it does not provide or fix StrongBox attestation. Detector apps (like Duck Detector) may still show StrongBox in red: this module is not the cause and cannot fix it, because it serves a different purpose. That part depends on your keystore module and the StrongBox keybox it serves.</div>
+      </div>
+
+      <div class="card" id="lkmCard">
+        <div class="card-title" data-i18n="lkm.title">Green the boot state for Duck only (kernel)</div>
+        <div class="setting-desc" data-i18n="lkm.desc"></div>
+        <div class="setting-desc" id="lkmNotNeeded" style="display:none;margin-top:8px;" data-i18n="lkm.notNeeded">Your keybox's RKP certificate records green, or no boot state: Duck has nothing to warn about, so this is not needed.</div>
+        <div class="kv-row" style="margin-top:8px;">
+          <span class="kv-key" data-i18n="lkm.status">Kernel patch</span>
+          <span class="kv-val" id="lkmStatus">-</span>
+        </div>
+        <div class="kv-row" id="lkmBootRow" style="display:none;">
+          <span class="kv-key" data-i18n="lkm.boot">At last boot</span>
+          <span class="kv-val" id="lkmBoot">-</span>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;margin:10px 0;">
+          <button type="button" class="btn-chip primary" id="lkmLoadBtn" data-i18n="lkm.load">Load now</button>
+          <button type="button" class="btn-chip" id="lkmUnloadBtn" data-i18n="lkm.unload">Unload</button>
+          <button type="button" id="lkmHelp" class="status-help"></button>
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-title" data-i18n="lkm.auto">Load at every boot</div>
+            <div class="setting-desc" data-i18n="lkm.autoDesc"></div>
+          </div>
+          <label class="switch"><input type="checkbox" id="lkmAutoToggle" /><span class="slider"></span></label>
+        </div>
       </div>
 
       <div class="card" id="protectedCard">
@@ -1513,7 +1516,7 @@
       "vb.hidden": "hidden",
       "vb.spoofed": "Real boot state: {real}. Duck Detector sees {seen}: the kernel patch rewrites it in Duck's process only, {n}× since it loaded. The real value and every other app are unchanged.",
       "vb.spoofedWait": "Real boot state: {real}. The kernel patch is loaded and Duck Detector will see {seen} the next time it reads the certificate (open Duck or scan again). The real value and every other app are unchanged.",
-      "vb.note": "This keybox's RKP certificate records the boot state \"{state}\". Google's RKP server signed it in when the phone this key came from was provisioned. Duck Detector checks that signature and, since its 16 Dec 2026 update, warns \"RKP verified boot\" for anything but green. The signed value cannot be changed, so a keybox whose RKP certificate records green, or no boot state, is the clean fix; the option below only changes what Duck reads, in Duck's process.",
+      "vb.note": "This keybox's RKP certificate records the boot state \"{state}\". Google's RKP server signed it in when the phone this key came from was provisioned. Duck Detector checks that signature and, since its 16 Dec 2026 update, warns \"RKP verified boot\" for anything but green. The signed value cannot be changed, so a keybox whose RKP certificate records green, or no boot state, is the clean fix; the kernel patch (Settings) only changes what Duck reads, in Duck's process.",
       "lkm.title": "Green the boot state for Duck only (kernel)",
       "lkm.desc": "A kernel object sets a CPU hardware breakpoint on Duck Detector's threads alone and rewrites the boot state it reads to \"green\" — no code or GOT bytes change, so Duck's hook scans see nothing. It is locked to Duck Detector and cannot be aimed at any other app or change the real device state. Build the module first (CI) so the kernel object for your device is bundled.",
       "lkm.status": "Kernel patch",
@@ -1522,6 +1525,8 @@
       "lkm.auto": "Load at every boot",
       "lkm.autoDesc": "Off by default. Turn on only after a manual Load has worked. If a boot ever dies while loading the object, the next boot skips it and turns this off, so it cannot bootloop the phone.",
       "lkm.boot": "At last boot",
+      "lkm.manage": "Kernel patch settings",
+      "lkm.notNeeded": "Your keybox's RKP certificate records green, or no boot state: Duck has nothing to warn about, so this is not needed.",
       "lkm.st.loaded": "loaded (Duck-only, kernel breakpoint)",
       "lkm.st.loadedInsmod": "loaded via insmod (Duck-only)",
       "lkm.st.off": "not loaded",
@@ -1862,7 +1867,7 @@
       "vb.hidden": "已隐藏",
       "vb.spoofed": "真实启动状态：{real}。Duck Detector 看到的是 {seen}：内核补丁仅在 Duck 进程内改写它，加载以来已改写 {n} 次。真实值和其他所有应用都不受影响。",
       "vb.spoofedWait": "真实启动状态：{real}。内核补丁已加载，Duck Detector 下次读取证书时（打开 Duck 或重新扫描）将看到 {seen}。真实值和其他所有应用都不受影响。",
-      "vb.note": "此密钥库的 RKP 证书记录的启动状态为“{state}”。这是该密钥所属手机在配置时由 Google 的 RKP 服务器签入证书的。Duck Detector 会校验该签名，并自 2026 年 12 月 16 日的更新起，对非 green 的值显示“RKP verified boot”警告。已签名的值无法被修改，记录为 green（或未记录启动状态）的密钥库才是干净的解决方案；下面的选项只改变 Duck 进程内读到的值。",
+      "vb.note": "此密钥库的 RKP 证书记录的启动状态为“{state}”。这是该密钥所属手机在配置时由 Google 的 RKP 服务器签入证书的。Duck Detector 会校验该签名，并自 2026 年 12 月 16 日的更新起，对非 green 的值显示“RKP verified boot”警告。已签名的值无法被修改，记录为 green（或未记录启动状态）的密钥库才是干净的解决方案；内核补丁（设置）只改变 Duck 进程内读到的值。",
       "lkm.title": "仅为 Duck 伪装启动状态（内核）",
       "lkm.desc": "内核模块仅在 Duck Detector 的线程上设置 CPU 硬件断点，把它读到的启动状态改写为“green”——不改动任何代码或 GOT 字节，因此 Duck 的 hook 扫描无法发现。它被锁定到 Duck Detector，无法指向其他应用，也不改变设备的真实状态。请先通过 CI 构建模块，使适配你设备的内核对象被打包进来。",
       "lkm.status": "内核补丁",
@@ -1871,6 +1876,8 @@
       "lkm.auto": "每次开机加载",
       "lkm.autoDesc": "默认关闭。请仅在手动“加载”成功后开启。若某次开机在加载对象时崩溃，下次开机会跳过加载并自动关闭此选项，因此不会导致手机 bootloop。",
       "lkm.boot": "上次开机",
+      "lkm.manage": "内核补丁设置",
+      "lkm.notNeeded": "你的密钥库 RKP 证书记录为 green，或未记录启动状态：Duck 不会因此警告，因此无需此功能。",
       "lkm.st.loaded": "已加载（仅 Duck，内核断点）",
       "lkm.st.loadedInsmod": "已通过 insmod 加载（仅 Duck）",
       "lkm.st.off": "未加载",
@@ -2189,7 +2196,7 @@
     if (target === "apps" && !appsLoaded) {
       loadInstalledApps();
     }
-    if (target === "settings") loadBackups();
+    if (target === "settings") { loadBackups(); loadLkmStatus(); }
   }
 
   function applyTheme(theme, notify) {
@@ -2550,13 +2557,7 @@
       // server. Duck Detector warns about anything but green; a signed value cannot be changed on the phone (RKP-07).
       vbReal = isRkp && rkpMfr ? String(data.RKP_VB || "").toLowerCase() || "none" : "";
       renderVb();
-      var lkmPanel = document.getElementById("lkmPanel");
-      if (vbReal && vbReal !== "none" && vbReal !== "green") {
-        lkmPanel.style.display = "";
-        loadLkmStatus();
-      } else {
-        lkmPanel.style.display = "none";
-      }
+      if (vbReal && vbReal !== "none" && vbReal !== "green") loadLkmStatus();
       var attestNote = document.getElementById("attestNote");
       if (attestMfr && rkpMfr && attestMfr !== rkpMfr) {
         attestNote.textContent = t("attest.note", { attest: attestMfr, mfr: rkpMfr });
@@ -4078,8 +4079,12 @@
     dyn(document.getElementById("vbHelp")).textContent = t("err.help", { code: spoofed ? "RKP-08" : "RKP-07" });
     note.style.display = "";
   }
+  function syncLkmNeeded() {
+    // Settings card: not needed when the keybox records green or no boot state (unknown before the status is read)
+    document.getElementById("lkmNotNeeded").style.display = vbReal === "green" || vbReal === "none" ? "" : "none";
+  }
 
-  // --- Duck-only boot-state LKM control (shown under the Keybox card when vb_state is not green) ---
+  // --- Duck-only boot-state LKM control (Settings card; Home shows only the result on the Keybox card) ---
   function lkmStateLabel(state) {
     var map = {
       "loaded": "lkm.st.loaded", "loaded-insmod": "lkm.st.loadedInsmod", "off": "lkm.st.off",
@@ -4098,6 +4103,7 @@
       });
       lkmSt = st;
       renderVb();
+      syncLkmNeeded();
       dyn(document.getElementById("lkmStatus")).textContent = lkmStateLabel(st.STATE || "");
       // the load-at-boot flag on its toggle, and what the last boot load did: nobody sees that run's output
       document.getElementById("lkmAutoToggle").checked = st.AUTO === "1";
@@ -4107,6 +4113,11 @@
     });
   }
   document.getElementById("lkmHelp").addEventListener("click", function () { openExternalUrl(helpUrl("RKP-08")); });
+  document.getElementById("vbLkmBtn").addEventListener("click", function () {
+    switchTab("settings");
+    var c = document.getElementById("lkmCard");
+    if (c && c.scrollIntoView) c.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
   document.getElementById("lkmLoadBtn").addEventListener("click", function () {
     var b = this; b.disabled = true;
     ksuExec("sh " + RKPVB_SH + " load").then(function (res) {

@@ -19,4 +19,4 @@ With **Oh My Keymint**, the attestation-ID property (`ro.product.manufacturer_fo
 
 If your keybox is not RKP (no `map[3]`) or your phone already matches, it won't touch anything.
 
-The same pass reads `map[8]`, the Verified Boot state the keybox's RKP certificate was provisioned with, and the Keybox card shows it. It is only shown, never spoofed: Google's RKP server signed it into the certificate, so a keybox that says `orange` there keeps Duck Detector's **RKP verified boot** warning whatever runs on the phone ([RKP-07](troubleshooting.md#rkp-07)).
+The same pass reads `map[8]`, the Verified Boot state the keybox's RKP certificate was provisioned with, and the Keybox card shows it. The signed value is never changed: Google's RKP server signed it into the certificate, so every app that checks it sees the real value ([RKP-07](troubleshooting.md#rkp-07)). The optional kernel patch changes only what Duck Detector reads, in Duck's own process, and the Keybox card then shows both: `orange → green for Duck` ([RKP-08](troubleshooting.md#rkp-08)).

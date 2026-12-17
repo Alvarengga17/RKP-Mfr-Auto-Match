@@ -65,7 +65,7 @@ WebUI 中的每个错误都有一个代码。错误提示会在末尾显示它�
 打开：[配置信息扩展](https://source.android.com/docs/security/features/keystore/attestation#provisioninginfo_extension_schema)（Android 开源项目）。
 
 ### RKP-08
-**仅为 Duck Detector 伪装启动状态（内核补丁）。** 当 `map[8]` 不是 green 时（RKP-07），密钥库卡片会提供一个仅针对 Duck 的选项。一个可加载内核对象仅在 Duck Detector 的线程上设置 CPU **硬件断点**，并在 Duck 读取配置扩展时，把它收到的 `vb_state` 改写为 `green`（当 `green` 放不下时，例如 `red`，则隐藏键 8）。调试寄存器不改动内存中的任何字节——不改代码、不改 GOT、不产生被复制的页——因此 Duck 的任何 hook 扫描都无法发现它，手机上的其他部分也不受影响：真实启动状态和所有其他应用都保持原样。它被 **锁定到 Duck Detector**（包名硬编码在内核对象中，并在任何修补前从进程自身的 `argv[0]` 再次核对），因此无法指向其他应用，也无法改为全局。
+**仅为 Duck Detector 伪装启动状态（内核补丁）。** 当 `map[8]` 不是 green 时（RKP-07），设置页提供一个仅针对 Duck 的选项：卡片 **仅为 Duck 伪装启动状态（内核）**，可通过密钥库卡片上的 **内核补丁设置** 按钮打开。一个可加载内核对象仅在 Duck Detector 的线程上设置 CPU **硬件断点**，并在 Duck 读取配置扩展时，把它收到的 `vb_state` 改写为 `green`（当 `green` 放不下时，例如 `red`，则隐藏键 8）。调试寄存器不改动内存中的任何字节——不改代码、不改 GOT、不产生被复制的页——因此 Duck 的任何 hook 扫描都无法发现它，手机上的其他部分也不受影响：真实启动状态和所有其他应用都保持原样。它被 **锁定到 Duck Detector**（包名硬编码在内核对象中，并在任何修补前从进程自身的 `argv[0]` 再次核对），因此无法指向其他应用，也无法改为全局。
 
 使用方法：
 - **先构建。** 内核对象按 GKI KMI 在 CI（GitHub Actions）中构建。请刷入包含适配你设备 KMI 对象的构建；若没有，卡片会显示 *没有适配此设备的内核对象*。
