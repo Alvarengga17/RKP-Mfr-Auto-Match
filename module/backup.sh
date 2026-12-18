@@ -14,16 +14,17 @@
 # the green boot state, Apps tab > Boot state).
 # Prints BK_RESULT=ok|same|recent|nofile|badname|missing|failed.
 ADB="${RKP_TEST_ADB:-/data/adb}"
-BK="$ADB/rkp_mfr_auto_backup"
+RKP_ADB="$ADB"; . "$(dirname "$0")/paths.sh" || exit 1   # where the module keeps its files: one folder, see paths.sh
+BK="$RKP_BACKUP"
 KEEP=20
 WINDOW=600
 
 path_of() {
   case "$1" in
-    exclude) echo "$ADB/rkp_mfr_auto.exclude" ;;
-    mode)    echo "$ADB/rkp_mfr_auto.mode" ;;
-    conf)    echo "$ADB/rkp_mfr_auto.conf" ;;
-    vbapps)  echo "$ADB/rkp_mfr_auto.vb_apps" ;;
+    exclude) echo "$RKP_STATE/exclude" ;;
+    mode)    echo "$RKP_STATE/mode" ;;
+    conf)    echo "$RKP_STATE/conf" ;;
+    vbapps)  echo "$RKP_STATE/vb_apps" ;;
     *) return 1 ;;
   esac
 }
@@ -83,8 +84,8 @@ case "$1" in
     echo "BK_RESULT=ok"
     echo "BK_KIND=$k" ;;
   migrate-black)
-    MARK="$ADB/rkp_mfr_auto.mode_migrated"; MODE_F="$ADB/rkp_mfr_auto.mode"; EX_F="$ADB/rkp_mfr_auto.exclude"
-    NOTE="$ADB/rkp_mfr_auto.mode_notice"
+    MARK="$RKP_STATE/mode_migrated"; MODE_F="$RKP_STATE/mode"; EX_F="$RKP_STATE/exclude"
+    NOTE="$RKP_STATE/mode_notice"
     if [ -f "$MARK" ]; then echo "MIGRATE_RESULT=done"; exit 0; fi
     cur=$(head -n 1 "$MODE_F" 2>/dev/null)
     if [ "$2" = first ] || [ "$cur" = black ]; then

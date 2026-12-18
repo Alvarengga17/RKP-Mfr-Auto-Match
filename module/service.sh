@@ -1,5 +1,6 @@
 #!/system/bin/sh
 MODDIR="${0%/*}"
+. "$MODDIR/paths.sh" || exit 1   # where the module keeps its files: one folder, see paths.sh
 
 BB=""
 for _b in /data/adb/ksu/bin/busybox /data/adb/magisk/busybox /data/adb/ap/bin/busybox; do
@@ -27,7 +28,7 @@ run_pfs --scan-cams >/dev/null 2>&1
 # mode retries for about a minute, records its result for the WebUI, and switches
 # itself off if the previous boot died while loading the object (bootloop guard,
 # see cmd_boot in rkpvb_lkm.sh). Background, so the camera watch below starts now.
-if [ -f /data/adb/rkp_mfr_auto.vb_lkm_auto ] && [ -f "$MODDIR/rkpvb_lkm.sh" ]; then
+if [ -f "$RKP_STATE/vb_lkm_auto" ] && [ -f "$MODDIR/rkpvb_lkm.sh" ]; then
   sh "$MODDIR/rkpvb_lkm.sh" boot >/dev/null 2>&1 &
 fi
 
@@ -36,11 +37,11 @@ fi
 # keeping its own manufacturer at once (a hot apply), so the camera service starts again with the value it expects,
 # without waiting for the next boot. Event driven with busybox inotifyd (sleeps until a dump is written); without
 # it, the folder is looked at every 30 seconds. Ends as soon as the phone is switched or keeps its own value anyway.
-CONF=/data/adb/rkp_mfr_auto.conf
-CAM_CRASH_FILE=/data/adb/rkp_mfr_auto.cam_crash
-GLOBAL_STAMP=/data/adb/rkp_mfr_auto.global_since
+CONF=$RKP_STATE/conf
+CAM_CRASH_FILE=$RKP_STATE/cam_crash
+GLOBAL_STAMP=$RKP_STATE/global_since
 TDIR=/data/tombstones
-WTMP=/data/adb/rkp_mfr_auto_tmp
+WTMP=$RKP_TMP
 
 watch_needed() {
   [ -f "$CAM_CRASH_FILE" ] && return 1

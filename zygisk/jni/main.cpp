@@ -16,15 +16,21 @@
 
 namespace {
 
-constexpr const char *kMfrPath = "/data/adb/rkp_mfr_auto.mfr";
-constexpr const char *kRealMfrPath = "/data/adb/rkp_mfr_auto.real_mfr";
-constexpr const char *kConfPath = "/data/adb/rkp_mfr_auto.conf";
-constexpr const char *kExcludePath = "/data/adb/rkp_mfr_auto.exclude";
-constexpr const char *kModePath = "/data/adb/rkp_mfr_auto.mode";
-constexpr const char *kProtectedPath = "/data/adb/rkp_mfr_auto.protected";
-constexpr const char *kCamAutoPath = "/data/adb/rkp_mfr_auto.cam_auto";
-constexpr const char *kHotAppliedPath = "/data/adb/rkp_mfr_auto.hot_applied";
-constexpr const char *kDebugLogPath = "/data/adb/rkp_mfr_auto.log";
+// The module keeps its files in one folder, /data/adb/rkp_mfr_auto (module/paths.sh): settings and state in state/,
+// the debug log in logs/. The scripts make the folder at boot, before zygote starts. Keep these in step with paths.sh.
+constexpr const char *kMfrPath = "/data/adb/rkp_mfr_auto/state/mfr";
+constexpr const char *kRealMfrPath = "/data/adb/rkp_mfr_auto/state/real_mfr";
+constexpr const char *kConfPath = "/data/adb/rkp_mfr_auto/state/conf";
+constexpr const char *kExcludePath = "/data/adb/rkp_mfr_auto/state/exclude";
+constexpr const char *kModePath = "/data/adb/rkp_mfr_auto/state/mode";
+constexpr const char *kProtectedPath = "/data/adb/rkp_mfr_auto/state/protected";
+constexpr const char *kCamAutoPath = "/data/adb/rkp_mfr_auto/state/cam_auto";
+constexpr const char *kHotAppliedPath = "/data/adb/rkp_mfr_auto/state/hot_applied";
+constexpr const char *kDebugLogPath = "/data/adb/rkp_mfr_auto/logs/log";
+// Build's manufacturer through the kernel object (module/rkpvb_lkm.sh, mfr_sync): the apps it covers for one zygote64,
+// and the object's own word that it has that config
+constexpr const char *kKmapPath = "/data/adb/rkp_mfr_auto/state/mfr_kmap";
+constexpr const char *kKmfrParam = "/sys/module/rkpvb/parameters/mfr";
 constexpr off_t kMaxLogBytes = 256 * 1024;
 static pthread_mutex_t g_log_mu = PTHREAD_MUTEX_INITIALIZER;
 
@@ -434,6 +440,41 @@ static void append_debug_text(const char *text) {
     pthread_mutex_unlock(&g_log_mu);
 }
 
+// The kernel object rewrites Build.MANUFACTURER(_FOR_ATTESTATION) in this app as it starts, in place, so the app keeps
+// the String zygote gave it and nothing of this module runs in it: true only while the object is loaded with that
+// config for the zygote64 that runs now and the app was installed when the loader looked (mfr_kmap). Everything else
+// (apps installed later, the camera fixer, the Android 17 property override, a restarted zygote64) stays here.
+static bool kernel_covers(int uid) {
+    int appid = uid % 100000;
+    if (appid < 10000 || appid > 19999) return false;
+    FILE *f = fopen(kKmapPath, "re");
+    if (!f) return false;
+    char line[64] = {0};
+    int zp = 0;
+    bool ok = fgets(line, sizeof(line), f) && sscanf(line, "zp=%d", &zp) == 1 && zp > 1;
+    if (ok) {   // the zygote64 it was made for still runs
+        char path[48], cmd[32] = {0};
+        snprintf(path, sizeof(path), "/proc/%d/cmdline", zp);
+        FILE *c = fopen(path, "re");
+        ok = c && fgets(cmd, sizeof(cmd), c) && strcmp(cmd, "zygote64") == 0;
+        if (c) fclose(c);
+    }
+    if (ok) {   // and the object has that config ("zp=<pid> objs=...")
+        char v[64] = {0};
+        int mzp = 0;
+        FILE *m = fopen(kKmfrParam, "re");
+        ok = m && fgets(v, sizeof(v), m) && sscanf(v, "zp=%d", &mzp) == 1 && mzp == zp;
+        if (m) fclose(m);
+    }
+    bool found = false;
+    while (ok && !found && fgets(line, sizeof(line), f)) {
+        int a = 0, i = 0;
+        found = sscanf(line, "%d %d", &a, &i) == 2 && a == appid;
+    }
+    fclose(f);
+    return found;
+}
+
 // A message that starts with this byte is not a process name: it is a line for the debug log, sent by the app
 // process after it tried the property override (the process itself cannot write the log).
 constexpr char kReportMark = '\x01';
@@ -461,6 +502,9 @@ static void companion_handler(int fd) {
         write_exact(fd, &reply, sizeof(reply));
         return;
     }
+    // the app's uid follows its name
+    int32_t uid = -1;
+    if (!read_exact(fd, &uid, sizeof(uid))) return;
 
     bool spoof_vendor = false;
     bool debug_log = false;
@@ -476,6 +520,17 @@ static void companion_handler(int fd) {
         fclose(cf);
     }
 
+    // Build's manufacturer is the kernel object's in this app: nothing to do here
+    if (kernel_covers(uid)) {
+        if (debug_log) {
+            char msg[300];
+            snprintf(msg, sizeof(msg), "%s: Build manufacturer set by the kernel object, nothing loaded", proc_name);
+            append_debug_text(msg);
+        }
+        write_exact(fd, &reply, sizeof(reply));
+        return;
+    }
+
     bool is_cam = is_camera_package(proc_name);
     bool listed = is_user_whitelisted(proc_name);
     bool is_detector = is_detector_package(proc_name);
@@ -487,7 +542,7 @@ static void companion_handler(int fd) {
     // attestation verifiers (Key Attestation, Trust Attestor): always the real manufacturer too, in both modes, so
     // the value they read matches what OMK attests. Spoofing them makes their Build-vs-attested check fail (#25).
     if (is_stock_identity_package(proc_name)) is_wl = true;
-    // protected system apps (camera and the like, plus anything in rkp_mfr_auto.protected): always the real
+    // protected system apps (camera and the like, plus anything in state/protected): always the real
     // manufacturer so they keep running.
     if (is_protected_package(proc_name)) is_wl = true;
     // Detectors always get the spoof, whatever any list, manager, verifier or protected entry says above. This single
@@ -644,9 +699,11 @@ public:
         }
 
         uint32_t len = static_cast<uint32_t>(strlen(proc_name));
+        int32_t uid = static_cast<int32_t>(args->uid);
         CompanionReply reply{};
         bool ok = write_exact(fd, &len, sizeof(len)) &&
                   write_exact(fd, proc_name, len) &&
+                  write_exact(fd, &uid, sizeof(uid)) &&
                   read_exact(fd, &reply, sizeof(reply));
         close(fd);
 

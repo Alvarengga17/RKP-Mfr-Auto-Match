@@ -1,13 +1,27 @@
 #!/system/bin/sh
 
-ui_print "- Installing RKP Manufacturer Auto-Match (Zygisk)"
+ui_print "- Installing RKP Manufacturer Auto-Match (Zygisk, or LKM mode without it)"
 
 set_perm "$MODPATH/post-fs-data.sh" 0 0 0755
 set_perm "$MODPATH/service.sh" 0 0 0755
 set_perm "$MODPATH/backup.sh" 0 0 0755
+# The kernel patch's loader and helpers run as programs. A zip packed without exec bits (a CI test build) leaves them
+# 0644; the hot install below copies lkm/ with these modes.
+for _b in "$MODPATH/lkm/lkmloader" "$MODPATH"/lkm/helper/*/rkpvb_va "$MODPATH"/lkm/helper/*/rkpvb_jstr; do
+  if [ -f "$_b" ]; then set_perm "$_b" 0 0 0755; fi
+done
+# The module's own files live in one folder now (paths.sh). Move the loose files an older version left in /data/adb
+# into it, and leave a link at each old name: the version being replaced keeps running from the old names until the
+# reboot this update needs (its Zygisk library changes). The first boot of this version drops the links.
+. "$MODPATH/paths.sh" || abort "! paths.sh missing from the package"
+_rkp_mig=$(rkp_migrate bridge)
+if [ -n "$_rkp_mig" ]; then
+  ui_print "- Moved $(printf '%s\n' "$_rkp_mig" | grep -c '^moved ') settings files into $RKP_HOME"
+  printf '%s install\n%s\n' "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)" "$_rkp_mig" >> "$RKP_LOGS/migrate.log" 2>/dev/null
+fi
 # Any install brings the module up to date: drop the "update available" note on the module card
 # and remove legacy files from world-searchable /dev and /data/local/tmp paths.
-rm -f /data/adb/rkp_mfr_auto.update.note /data/adb/rkp_mfr_auto.update_cache.json \
+rm -f "$RKP_STATE/update.note" "$RKP_STATE/update_cache.json" \
       /dev/.rkp_mfr_auto_boot_dbg /dev/.rkp_mfr_auto_idle_idx \
       /data/local/tmp/rkp_mfr_auto_update.zip /data/local/tmp/rkp_mfr_auto_update.zip.part \
       /data/local/tmp/omk_control_install.zip /data/local/tmp/omk_control_install.zip.json 2>/dev/null
@@ -25,7 +39,7 @@ call_script() {
 }
 
 LIVE_DIR="/data/adb/modules/rkp_mfr_auto"
-REBOOT_FLAG="/data/adb/rkp_mfr_auto.reboot"
+REBOOT_FLAG="$RKP_STATE/reboot"
 
 # Zygisk backend detection and keybox discovery live in post-fs-data.sh. Running
 # it in the read-only --keybox mode keeps install-time and boot-time results in
@@ -36,13 +50,34 @@ fi
 KB_INFO=$(call_script "$MODPATH/post-fs-data.sh" --keybox 2>/dev/null)
 ZYGISK_BACKEND=$(printf '%s\n' "$KB_INFO" | sed -n 's/^ZYGISK_BACKEND=//p' | head -n 1)
 
+LKM_ONLY_FILE="$RKP_STATE/lkm_only"
 if [ -z "$ZYGISK_BACKEND" ]; then
   ui_print "! No Zygisk backend detected."
-  ui_print "! Install ReZygisk, Zygisk Next, BreZygisk, NeoZygisk, or enable Magisk Zygisk first."
-  abort "! Zygisk is required for this module."
+  # Without Zygisk the module can still run on its kernel object alone (LKM mode: the green boot state, and Build's
+  # manufacturer per app through the kernel), when that object loads on this phone. rkpvb_lkm.sh probe tries it now,
+  # under the boot guard, and turns on load at every boot when it is in.
+  PROBE=""
+  if [ -f "$MODPATH/rkpvb_lkm.sh" ]; then
+    ui_print "- Trying the kernel patch (LKM) instead..."
+    PROBE=$(call_script "$MODPATH/rkpvb_lkm.sh" probe 2>/dev/null)
+  fi
+  if printf '%s\n' "$PROBE" | grep -q '^RKPVB_PROBE=ok'; then
+    : > "$LKM_ONLY_FILE" && chmod 0644 "$LKM_ONLY_FILE" 2>/dev/null
+    ui_print "- The kernel patch loads on this phone: installing in LKM mode, no Zygisk needed"
+    ui_print "- It runs now, and Load at every boot is on, so it loads again after each reboot"
+    ui_print "- ro.product.manufacturer stays the phone's own; the kernel gives the keybox's to the apps that need it"
+    ui_print "- Needs Zygisk, so not in LKM mode: the Pixel Camera fix and the Android 17 detector override"
+  else
+    WHY=$(printf '%s\n' "$PROBE" | sed -n 's/^RKPVB_PROBE_WHY=//p' | head -n 1)
+    ui_print "! The kernel patch cannot run here either${WHY:+ ($WHY)}."
+    ui_print "! Install ReZygisk, Zygisk Next, BreZygisk, NeoZygisk, or enable Magisk Zygisk first."
+    abort "! This module needs Zygisk, or a kernel its kernel object loads on."
+  fi
+else
+  # Zygisk is here: the usual install, whatever an earlier install without it chose
+  rm -f "$LKM_ONLY_FILE"
+  ui_print "- Zygisk backend detected: $ZYGISK_BACKEND"
 fi
-
-ui_print "- Zygisk backend detected: $ZYGISK_BACKEND"
 
 # Old hardcoded RKP modules set the same props; disable them non-destructively
 # so both modules do not fight over ro.product.manufacturer.
@@ -53,14 +88,14 @@ fi
 
 # Old builds listed GCam ports / OEM cameras here. Start clean, the next
 # boot (or opening the WebUI) re-checks for Pixel Camera only.
-: > /data/adb/rkp_mfr_auto.cam_auto 2>/dev/null
+: > "$RKP_STATE/cam_auto" 2>/dev/null
 
 # The vendor prop toggle is gone from the WebUI. Reset it right at install so
 # an old "on" value cannot stick around; the debug log choice is kept. Props
 # changed by the old toggle only go back on reboot, so ask for one.
 # STOCK_GLOBAL_MFR is carried over as it is: post-fs-data.sh sets it from the
 # phone model (needs_stock_global) at every boot and Hot Apply.
-OLD_CONF="/data/adb/rkp_mfr_auto.conf"
+OLD_CONF="$RKP_STATE/conf"
 NEED_REBOOT=0
 [ -f "$REBOOT_FLAG" ] && NEED_REBOOT=1
 if [ -f "$OLD_CONF" ]; then
@@ -132,6 +167,7 @@ if [ "$HOT_API" = "1" ]; then
   TARGET_SCRIPT="$MODPATH/post-fs-data.sh"
 elif [ "$CAN_HOT_INSTALL" = "1" ]; then
   ui_print "- Zygisk libraries unchanged; hot-installing WebUI & scripts..."
+  cp -f "$MODPATH/paths.sh" "$LIVE_DIR/paths.sh"   # every script below sources it: copy it first
   cp -f "$MODPATH/post-fs-data.sh" "$LIVE_DIR/post-fs-data.sh"
   cp -f "$MODPATH/service.sh" "$LIVE_DIR/service.sh"
   [ -f "$MODPATH/uninstall.sh" ] && cp -f "$MODPATH/uninstall.sh" "$LIVE_DIR/uninstall.sh"
@@ -141,6 +177,8 @@ elif [ "$CAN_HOT_INSTALL" = "1" ]; then
   [ -f "$MODPATH/crosswebui.sh" ] && cp -f "$MODPATH/crosswebui.sh" "$LIVE_DIR/crosswebui.sh"
   # the WebUI's file picker (kernel patch card: Install file, Make from a boot image file)
   [ -f "$MODPATH/filepick.sh" ] && cp -f "$MODPATH/filepick.sh" "$LIVE_DIR/filepick.sh"
+  # the manufacturer-in-the-kernel feasibility test (feat/lkm-spoof)
+  [ -f "$MODPATH/rkpvb_jstr_diag_v2.sh" ] && cp -f "$MODPATH/rkpvb_jstr_diag_v2.sh" "$LIVE_DIR/rkpvb_jstr_diag_v2.sh"
   [ -f "$MODPATH/zygisk/src.sha256" ] && cp -f "$MODPATH/zygisk/src.sha256" "$LIVE_DIR/zygisk/src.sha256"
   # The RKP vb_state LKM (Duck Detector + picked apps): loader script + the ko/loader/helper assets.
   # Safe to hot-swap - they are only read when the user (re)loads the module.
@@ -245,6 +283,18 @@ if [ "$CAN_HOT_INSTALL" = "1" ]; then
       sleep 1
       rm -f "$LIVE_DIR/update"
     ) >/dev/null 2>&1 &
+  fi
+  # The kernel patch: while it is loaded, the update's object goes in by itself once the new files are live, with no
+  # Unload and Load by hand. rkpvb_lkm.sh reload keeps the same object in, swaps in a changed one under the boot guard,
+  # and puts the old one back if the new one will not load; Settings > kernel patch shows what it did. In its own
+  # session, so it outlives this script.
+  if grep -q '^rkpvb ' /proc/modules 2>/dev/null && [ -f "$MODPATH/rkpvb_lkm.sh" ]; then
+    if command -v setsid >/dev/null 2>&1; then
+      setsid sh "$MODPATH/rkpvb_lkm.sh" reload-after "$MODPATH" "$LIVE_DIR" </dev/null >/dev/null 2>&1 &
+    else
+      nohup sh "$MODPATH/rkpvb_lkm.sh" reload-after "$MODPATH" "$LIVE_DIR" </dev/null >/dev/null 2>&1 &
+    fi
+    ui_print "- Kernel patch is loaded: the update's kernel object goes in without a reboot"
   fi
   ui_print "- Hot-install complete (WebUI ready immediately, no reboot required)"
 else

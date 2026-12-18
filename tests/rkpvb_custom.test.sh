@@ -47,13 +47,13 @@ if [ -n "$A64" ]; then
   o=$(run sh $SH install)
   has "install: built for another kernel" "$o" "RKPVB_INSTALL=wrong-kernel"
   has "install: says which kernel" "$o" "RKPVB_INSTALL_FOR=4.14.100-other"
-  [ ! -f "$ADB/rkp_mfr_auto_lkm/custom.ko" ] && echo "ok   nothing kept after a refusal" || { echo "FAIL a refused object was kept"; fail=1; }
+  [ ! -f "$ADB/rkp_mfr_auto/lkm/custom.ko" ] && echo "ok   nothing kept after a refusal" || { echo "FAIL a refused object was kept"; fail=1; }
   # the newest rkpvb*.ko in Download is the one taken (browsers number repeat downloads)
   sleep 1; mk "$DL/rkpvb (1).ko" "$A64" rkpvb "$REL"; touch "$DL/rkpvb (1).ko"
   o=$(run sh $SH install)
   has "install: ok" "$o" "RKPVB_INSTALL=ok"
   has "install: the newest file" "$o" "RKPVB_INSTALL_FILE=rkpvb (1).ko"
-  cmp -s "$DL/rkpvb (1).ko" "$ADB/rkp_mfr_auto_lkm/custom.ko" && echo "ok   object kept outside the module folder" || { echo "FAIL custom.ko"; fail=1; }
+  cmp -s "$DL/rkpvb (1).ko" "$ADB/rkp_mfr_auto/lkm/custom.ko" && echo "ok   object kept outside the module folder" || { echo "FAIL custom.ko"; fail=1; }
   o=$(run RKPVB_TEST_PKGDIR="$T/none" sh $SH status)
   has "status: your own object" "$o" "RKPVB_SRC=custom"
   has "status: no built-in object for 4.14, so the build-your-own options" "$o" "RKPVB_VARIANT=non-gki"
@@ -62,7 +62,7 @@ if [ -n "$A64" ]; then
   # a load takes it (dry: stops before the insmod); after a kernel update it is refused, not loaded
   printf '%s\n' "com.eltavine.duckdetector 10345 0 x d 1" > "$T/pl"
   o=$(run RKPVB_TEST_PKGLIST="$T/pl" RKPVB_TEST_PKGDIR="$T/none" RKPVB_TEST_VA=0x1000 RKPVB_TEST_DRYLOAD=1 sh $SH load)
-  has "load uses your object" "$o" "RKPVB_KO=$ADB/rkp_mfr_auto_lkm/custom.ko"
+  has "load uses your object" "$o" "RKPVB_KO=$ADB/rkp_mfr_auto/lkm/custom.ko"
   o=$(RKPVB_TEST_ADB="$ADB" RKPVB_TEST_HELPER="$T/rkpvb_va" RKPVB_TEST_RELEASE="4.14.190-new" RKPVB_TEST_PKGLIST="$T/pl" RKPVB_TEST_PKGDIR="$T/none" RKPVB_TEST_VA=0x1000 RKPVB_TEST_DRYLOAD=1 sh $SH load)
   check "a kernel update stops it" "$o" "RKPVB_STATE=custom-mismatch"
   check "remove" "$(run sh $SH remove)" "RKPVB_REMOVE=ok"
@@ -70,7 +70,7 @@ if [ -n "$A64" ]; then
 else
   echo "ok   (arm64 object tests skipped: no arm64 compiler)"
 fi
-grep -q '/data/adb/rkp_mfr_auto_lkm' module/uninstall.sh && echo "ok   uninstall removes your object" || { echo "FAIL uninstall must remove rkp_mfr_auto_lkm"; fail=1; }
+grep -q 'rkp_remove_all' module/uninstall.sh && echo "ok   uninstall removes your object" || { echo "FAIL uninstall must remove rkp_mfr_auto_lkm"; fail=1; }
 
 # --- dump -------------------------------------------------------------------------------------------------------------
 F="$T/dev"; mkdir -p "$F"

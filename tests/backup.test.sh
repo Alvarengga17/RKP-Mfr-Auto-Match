@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.." || exit 1
 fail=0
 chk() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 T=$(mktemp -d); export RKP_TEST_ADB="$T"
-B="sh module/backup.sh"; BK="$T/rkp_mfr_auto_backup"; EX="$T/rkp_mfr_auto.exclude"
+B="sh module/backup.sh"; BK="$T/rkp_mfr_auto/backup"; EX="$T/rkp_mfr_auto/state/exclude"
 chk "no file yet: nothing to back up" '$B save exclude | grep -q "BK_RESULT=nofile"'
 printf 'com.a.one\ncom.b.two\n' > "$EX"
 chk "first save makes a backup" '$B save exclude | grep -q "BK_RESULT=ok" && [ "$(ls "$BK" | wc -l)" = 1 ]'
@@ -25,14 +25,14 @@ chk "restore: the file is back" '[ "$(cat "$EX")" = "$(printf "com.a.one\ncom.b.
 chk "restore: readable by the Zygisk side (644)" '[ "$(stat -c %a "$EX")" = 644 ]'
 chk "restore: the replaced file was backed up first (undo)" 'grep -lx "com.c.three" "$BK"/exclude.* >/dev/null'
 chk "restore: bad names refused" '$B restore "../../etc/passwd" | grep -q badname && $B restore "exclude.20260101-000000" | grep -q missing'
-printf 'black\n' > "$T/rkp_mfr_auto.mode"; printf 'DEBUG_LOG=1\n' > "$T/rkp_mfr_auto.conf"
+printf 'black\n' > "$T/rkp_mfr_auto/state/mode"; printf 'DEBUG_LOG=1\n' > "$T/rkp_mfr_auto/state/conf"
 $B now >/dev/null
 L=$($B list)
 chk "Back up now: mode and settings too, summaries" 'echo "$L" | grep -q "^BK=mode|.*|black$" && echo "$L" | grep -q "^BK=conf|.*|debug1$"'
 for i in $(seq 1 25); do printf 'com.x.n%s\n' "$i" > "$EX"; $B save exclude force >/dev/null; done
 chk "only the newest 20 are kept" '[ "$(ls "$BK" | grep -c "^exclude\.")" = 20 ] && grep -qx com.x.n25 "$(ls -d "$BK"/exclude.* | sort | tail -n 1)"'
 # migrate-black: Blacklist becomes the default, once
-M="$T/rkp_mfr_auto.mode"; MK="$T/rkp_mfr_auto.mode_migrated"; NT="$T/rkp_mfr_auto.mode_notice"
+M="$T/rkp_mfr_auto/state/mode"; MK="$T/rkp_mfr_auto/state/mode_migrated"; NT="$T/rkp_mfr_auto/state/mode_notice"
 rm -f "$M" "$MK" "$NT"; printf 'com.wl.one\ncom.wl.two\n' > "$EX"; nb=$(ls "$BK" | wc -l)
 R=$($B migrate-black)
 chk "migrate: old whitelist (no mode file) switched to black" 'echo "$R" | grep -q "MIGRATE_RESULT=migrated" && [ "$(cat "$M")" = black ]'

@@ -33,6 +33,7 @@ chk "an empty or failed reply: nothing" '[ -z "$(addon_zip_url "")" ] && [ -z "$
 # --- the whole button, with GitHub and the root manager replaced by stand-ins
 S="$T/root"; mkdir -p "$S/data/adb" "$S/data/local/tmp" "$T/bin" "$T/web" "$T/mod"
 sed "s#/data/#$S/data/#g; s#/sdcard/#$S/sdcard/#g; s#/dev/\\.rkp#$S/dev/.rkp#g" module/post-fs-data.sh > "$T/mod/post-fs-data.sh"
+sed "s#/data/#$S/data/#g" module/paths.sh > "$T/mod/paths.sh"
 cp module/module.prop "$T/mod/" 2>/dev/null
 mkzip() {  # name, marker: a zip that is the addon (module id omk_control)
   mkdir -p "$T/z"; printf 'id=omk_control\nname=OMK WebUI addon\nversion=%s\n' "$2" > "$T/z/module.prop"

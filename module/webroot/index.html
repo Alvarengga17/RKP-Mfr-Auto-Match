@@ -284,6 +284,11 @@
     .sb-card .sb-ack { display: flex; align-items: center; gap: 10px; margin-top: 12px; font-size: 14px; font-weight: 600; }
     .sb-card .sb-ack input { width: 20px; height: 20px; accent-color: var(--bad); flex: none; }
     .sb-card .sb-dismiss { margin-top: 10px; }
+    /* Make from the boot image: its warning, the tick that unlocks it while an object is loaded, and the part it greys */
+    .lkm-warn { margin-top: 6px; padding: 8px 10px; border: 1px solid var(--warn); border-radius: 10px; background: var(--warn-soft); color: var(--warn); font-size: 12.5px; line-height: 1.45; }
+    .lkm-ack { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 13px; font-weight: 600; cursor: pointer; }
+    .lkm-ack input { width: 18px; height: 18px; accent-color: var(--warn); flex: none; margin: 0; }
+    .lkm-locked { opacity: 0.45; pointer-events: none; user-select: none; }
     .sb-card .btn-chip.danger { border-color: var(--bad); color: var(--bad); }
     .sb-card .btn-chip.danger:disabled { opacity: 0.45; }
 
@@ -381,7 +386,7 @@
       font-weight: 600;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       text-align: right;
-      word-break: break-all;
+      overflow-wrap: anywhere;
     }
 
     .pill {
@@ -397,8 +402,6 @@
     .pill.warn { background: var(--warn-soft); color: var(--warn); }
     .pill.info { background: var(--info-soft); color: var(--text-muted); }
     .vb-to { color: var(--text-muted); font-weight: 400; margin: 0 4px; }
-    .vb-for { color: var(--text-muted); font-size: 11px; font-weight: 400; margin-left: 4px;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
 
     .app-list {
       display: flex;
@@ -885,7 +888,7 @@
 
       <div id="sbHome" class="sb-card" style="display:none;" role="alert">
         <div class="sb-title" data-i18n="sb.title">StrongBox detected on this phone</div>
-        <div class="sb-body" data-i18n="sb.body">Your phone supports StrongBox (hardware-backed keystore). RKP Manufacturer Auto-Match only matches the manufacturer props to your keybox; it does not provide or fix StrongBox attestation. Detector apps (like Duck Detector) may still show StrongBox in red: this module is not the cause and cannot fix it, because it serves a different purpose. That part depends on your keystore module and the StrongBox keybox it serves.</div>
+        <div class="sb-body" data-i18n="sb.body">Your phone has StrongBox. This module only matches the manufacturer to your keybox and can't fix StrongBox: detectors may still show it in red. That depends on your keystore module and its StrongBox keybox.</div>
         <label class="sb-ack"><input type="checkbox" id="sbAck" /><span data-i18n="sb.ack">I understand.</span></label>
         <button type="button" class="btn-chip danger sb-dismiss" id="sbDismiss" disabled data-i18n="sb.dismiss">Dismiss</button>
       </div>
@@ -924,6 +927,11 @@
           <span class="kv-key" data-i18n="kv.zygisk">Zygisk backend</span>
           <span class="kv-val" id="zygiskVal">-</span>
         </div>
+        <!-- which part gives apps the keybox's manufacturer: the kernel object (rkpvb_lkm.sh, mfr), Zygisk, or both -->
+        <div class="kv-row">
+          <span class="kv-key" data-i18n="kv.mode">Mode</span>
+          <span class="kv-val" id="modeVal">-</span>
+        </div>
         <div class="kv-row">
           <span class="kv-key" data-i18n="kv.keystoreModule">Keystore module</span>
           <span class="kv-val" id="ksModuleVal">-</span>
@@ -936,6 +944,8 @@
         <div id="vbNote" class="setting-desc" style="display:none;margin-top:10px;"><span id="vbNoteText"></span>
           <button type="button" id="vbHelp" class="status-help"></button>
           <div style="margin-top:8px;"><button type="button" class="btn-chip" id="vbLkmBtn" data-i18n="lkm.manage">Kernel patch settings</button></div></div>
+        <div id="modeNote" class="setting-desc" style="display:none;margin-top:10px;"><span id="modeNoteText"></span>
+          <div id="modeBtnRow" style="display:none;margin-top:8px;"><button type="button" class="btn-chip" id="modeLkmBtn" data-i18n="lkm.manage">Kernel patch settings</button></div></div>
       </div>
 
       <div class="card" id="appsCard">
@@ -1069,19 +1079,19 @@
     <section id="tab-settings" class="tab-panel">
       <div id="sbSettings" class="sb-card" style="display:none;" role="note">
         <div class="sb-title" data-i18n="sb.title">StrongBox detected on this phone</div>
-        <div class="sb-body" data-i18n="sb.bodySettings">Your phone supports StrongBox (hardware-backed keystore). RKP Manufacturer Auto-Match only matches the manufacturer props to your keybox; it does not provide or fix StrongBox attestation. Detector apps may still show StrongBox in red: this module is not the cause and cannot fix it, because it serves a different purpose. That part depends on your keystore module and the StrongBox keybox it serves.</div>
+        <div class="sb-body" data-i18n="sb.bodySettings">Your phone has StrongBox. This module only matches the manufacturer to your keybox and can't fix StrongBox: detectors may still show it in red. That depends on your keystore module and its StrongBox keybox.</div>
       </div>
 
       <div class="card" id="lkmCard">
         <div class="card-title" data-i18n="lkm.title">Green boot state for picked apps (kernel)</div>
-        <div class="setting-desc" data-i18n="lkm.desc"></div>
-        <div class="setting-desc" id="lkmNotNeeded" style="display:none;margin-top:8px;" data-i18n="lkm.notNeeded">Your keybox's RKP certificate records green, or no boot state: there is nothing to warn about, so this is not needed.</div>
+        <div class="setting-desc" data-i18n="lkm.desc">A kernel object shows a green boot state to the apps you pick, via a CPU hardware breakpoint: no code changes for hook scans to find. Nothing else changes.</div>
+        <div class="setting-desc" id="lkmNotNeeded" style="display:none;margin-top:8px;" data-i18n="lkm.notNeeded">Your keybox's RKP certificate records green (or no boot state): nothing to fix.</div>
         <!-- the boot-state switch under each app in the Apps tab: on by default; greyed out and off when the keybox's
              RKP certificate needs nothing (green, no boot state, not an RKP keybox) -->
         <div class="setting-row" style="margin-top:10px;">
           <div>
             <div class="setting-title"><span data-i18n="lkm.perApp">Boot state switch on each app</span> <span id="vbPerAppPill"></span></div>
-            <div class="setting-desc" data-i18n="lkm.perAppDesc">Adds a small Boot state switch under every app in the Apps tab: an app you turn on reads a green boot state, in its own process only. Duck Detector always gets it. Off: only Duck does; your picks are kept.</div>
+            <div class="setting-desc" data-i18n="lkm.perAppDesc">A Boot state switch on each app in Apps: those you turn on read green, in their own process only. Off keeps your picks.</div>
           </div>
           <label class="switch vb" id="vbPerAppSwitch"><input type="checkbox" id="vbPerAppToggle" disabled /><span class="slider"></span></label>
         </div>
@@ -1093,13 +1103,18 @@
           <span class="kv-key" data-i18n="lkm.boot">At last boot</span>
           <span class="kv-val" id="lkmBoot">-</span>
         </div>
+        <!-- what a module update did with the loaded object (rkpvb_lkm.sh reload, run by the installer), this boot only -->
+        <div class="kv-row" id="lkmReloadRow" style="display:none;">
+          <span class="kv-key" data-i18n="lkm.reload">Last update</span>
+          <span class="kv-val" id="lkmReload">-</span>
+        </div>
         <div class="kv-row">
           <span class="kv-key" data-i18n="lkm.apps">Apps</span>
           <span class="kv-val"><span id="lkmApps">-</span> <button type="button" class="btn-chip" id="lkmPickBtn" style="margin-left:6px;" data-i18n="lkm.pick">Pick apps</button></span>
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:8px;margin:10px 0;">
-          <button type="button" class="btn-chip primary" id="lkmLoadBtn" data-i18n="lkm.load">Load now</button>
-          <button type="button" class="btn-chip" id="lkmUnloadBtn" data-i18n="lkm.unload">Unload</button>
+          <!-- one button: Hot load while the object is out, Hot unload while it is in (renderLkmToggle) -->
+          <button type="button" class="btn-chip primary" id="lkmToggleBtn" data-act="load" disabled data-i18n="lkm.hotLoad">Hot load</button>
           <button type="button" id="lkmHelp" class="status-help"></button>
         </div>
         <div class="setting-row">
@@ -1108,6 +1123,13 @@
             <div class="setting-desc" data-i18n="lkm.autoDesc"></div>
           </div>
           <label class="switch"><input type="checkbox" id="lkmAutoToggle" /><span class="slider"></span></label>
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-title" data-i18n="lkm.mfr">Manufacturer via kernel</div>
+            <div class="setting-desc" data-i18n="lkm.mfrDesc">While loaded, the kernel sets each app's manufacturer as it starts; Zygisk covers the rest. Off: Zygisk does it all.</div>
+          </div>
+          <label class="switch"><input type="checkbox" id="lkmMfrToggle" checked /><span class="slider"></span></label>
         </div>
         <!-- the kernel object: the built-in one of the detected KMI or of the one you choose (custom GKI kernels whose
              name leaves it out), one made from the boot image for this exact kernel, or your own built in a fork.
@@ -1130,16 +1152,25 @@
             </div>
             <div style="margin-top:12px;">
               <div class="setting-title" data-i18n="lkm.make.title">Make from the boot image</div>
-              <div class="setting-desc" data-i18n="lkm.make.desc">Reads the kernel in the partition you pick (init_boot holds none: its slot's boot is read), fits the object of its KMI to that exact kernel and loads it.</div>
-              <div class="manual-row">
-                <select id="lkmPartSel" class="sort-select" style="flex:1;min-width:0;" aria-label="Boot image"></select>
-                <button type="button" class="btn-chip primary" id="lkmMakeBtn" data-i18n="lkm.make.btn">Make &amp; load</button>
+              <!-- while an object is loaded (so one works on this kernel) the part below greys out until "Make & load
+                   anyway" is ticked; the tick starts off every time (renderMakeLock) -->
+              <div class="lkm-warn">
+                <span id="lkmMakeWarnIn" style="display:none;" data-i18n="lkm.make.warnLoaded">A working object is loaded already. Making replaces it; if the new one won't load, the old one stays.</span>
+                <span id="lkmMakeWarnOut" data-i18n="lkm.make.warn">Only for a kernel the built-in object won't load on. If the made one won't load, nothing changes.</span>
+              </div>
+              <label class="lkm-ack" id="lkmMakeAnywayRow" style="display:none;"><input type="checkbox" id="lkmMakeAnyway" /><span data-i18n="lkm.make.anyway">Make &amp; load anyway</span></label>
+              <div id="lkmMakeArea" style="margin-top:6px;">
+                <div class="setting-desc" data-i18n="lkm.make.desc">Reads the kernel from the partition you pick (for init_boot, its slot's boot), fits its KMI's object to that kernel and loads it.</div>
+                <div class="manual-row">
+                  <select id="lkmPartSel" class="sort-select" style="flex:1;min-width:0;" aria-label="Boot image"></select>
+                  <button type="button" class="btn-chip primary" id="lkmMakeBtn" data-i18n="lkm.make.btn">Make &amp; load</button>
+                </div>
               </div>
             </div>
           </div>
           <div id="lkmBuildBox" style="display:none;margin-top:12px;">
             <div class="setting-title" data-i18n="lkm.own.title">Other kernels: build your own object</div>
-            <div class="setting-desc" style="margin-top:2px;" data-i18n="lkm.own.desc">For a kernel the module ships no object for (non-GKI or custom): dump this kernel's info, build the object in your GitHub fork, then install it here.</div>
+            <div class="setting-desc" style="margin-top:2px;" data-i18n="lkm.own.desc">No built-in object for this kernel (non-GKI or custom)? Dump its info, build the object in your GitHub fork, then install it here.</div>
             <div class="setting-desc" id="lkmDumpResult" style="display:none;margin-top:6px;"></div>
             <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;">
               <button type="button" class="btn-chip" id="lkmDumpBtn" data-i18n="lkm.own.dump">Dump kernel info</button>
@@ -1168,7 +1199,7 @@
           <div>
             <div class="setting-title" data-i18n="settings.debug.title">Enable debug log</div>
             <div class="setting-desc" data-i18n="settings.debug.desc">
-              Logs the detected keystore module, Zygisk backend, keybox/prop state, package listing diagnostics, and per-app Zygisk actions to /data/adb/rkp_mfr_auto.log. Off by default.
+              Logs the detected keystore module, Zygisk backend, keybox/prop state, package listing diagnostics, and per-app Zygisk actions to /data/adb/rkp_mfr_auto/logs/log. Off by default.
             </div>
           </div>
           <label class="switch">
@@ -1383,30 +1414,40 @@
   window.addEventListener("error", function (e) { noteErr((e && e.message) + " @" + (e && e.filename ? String(e.filename).split("/").pop() : "") + ":" + (e && e.lineno)); });
   window.addEventListener("unhandledrejection", function (e) { noteErr("promise: " + String((e && e.reason && (e.reason.message || e.reason)) || "?")); });
 
+  // The module keeps its files in one folder (module/paths.sh: keep these in step): settings and state in state/,
+  // the debug log and the updater's output in logs/, and the bg/ and tmp/ work folders.
+  var RKP_HOME = "/data/adb/rkp_mfr_auto";
+  var RKP_STATE = RKP_HOME + "/state";
+  var RKP_LOGS = RKP_HOME + "/logs";
   var SCRIPT_PATH = "/data/adb/modules/rkp_mfr_auto/post-fs-data.sh";
-  var RKPVB_SH = "/data/adb/modules/rkp_mfr_auto/rkpvb_lkm.sh";       // boot-state LKM loader (Duck + picked apps)
-  var VB_AUTO_PATH = "/data/adb/rkp_mfr_auto.vb_lkm_auto";            // opt-in auto-load at boot
-  var VB_BOOT_PATH = "/data/adb/rkp_mfr_auto.vb_lkm_boot";            // result of the last boot load
-  var CONF_PATH = "/data/adb/rkp_mfr_auto.conf";
-  var DEV_FLAG = "/data/adb/rkp_mfr_auto.dev";   // the developer option: until=<epoch seconds> or until=forever
-  var EXCLUDE_PATH = "/data/adb/rkp_mfr_auto.exclude";
+  var RKPVB_SH = "/data/adb/modules/rkp_mfr_auto/rkpvb_lkm.sh";
+  var VB_MFR_OFF_PATH = RKP_STATE + "/vb_mfr_off";   // exists: Build's manufacturer stays with Zygisk only
+  // after a change to the app list or its mode: the kernel object, when loaded, takes the new per-app manufacturer at
+  // once (rkpvb_lkm.sh sync); the result of the save itself stays what decides the message
+  var KMFR_SYNC = " && { sh " + "/data/adb/modules/rkp_mfr_auto/rkpvb_lkm.sh" + " sync >/dev/null 2>&1; true; }";       // boot-state LKM loader (Duck + picked apps)
+  var VB_AUTO_PATH = RKP_STATE + "/vb_lkm_auto";            // opt-in auto-load at boot
+  var VB_BOOT_PATH = RKP_STATE + "/vb_lkm_boot";            // result of the last boot load
+  var VB_GUARD_PATH = RKP_STATE + "/vb_lkm_guard";          // a load in flight (boot guard)
+  var CONF_PATH = RKP_STATE + "/conf";
+  var DEV_FLAG = RKP_STATE + "/dev";   // the developer option: until=<epoch seconds> or until=forever
+  var EXCLUDE_PATH = RKP_STATE + "/exclude";
   var PKG_RE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/;
   // Apps picked for the green boot state (kernel patch), one package per line; Duck Detector is always on and never
   // listed. Each app in the Apps tab has a small Boot state switch for it, unless the Settings switch turned them off
   // (VB_OFF_PATH exists: only Duck gets the patch; the picks stay for later).
-  var VB_APPS_PATH = "/data/adb/rkp_mfr_auto.vb_apps";
-  var VB_OFF_PATH = "/data/adb/rkp_mfr_auto.vb_apps_off";
+  var VB_APPS_PATH = RKP_STATE + "/vb_apps";
+  var VB_OFF_PATH = RKP_STATE + "/vb_apps_off";
   // The OMK WebUI addon opens this WebUI on a card by leaving this short-lived hint just before it does (crosswebui.sh):
   // "lkm" = the kernel patch card in Settings, "vbapps" = the Apps tab (its Boot state switches).
-  var OPEN_HINT = "/data/adb/rkp_mfr_auto.open_hint";
+  var OPEN_HINT = RKP_STATE + "/open_hint";
   var DUCK_PKG = "com.eltavine.duckdetector";
   var vbApps = {};
   var vbPerApp = true;    // the Settings switch: a Boot state switch on each app (default on)
   try { localStorage.removeItem("rkpAppLayer"); } catch (e) {}   // the old Apps tab layer switch
-  var CAM_AUTO_PATH = "/data/adb/rkp_mfr_auto.cam_auto";
+  var CAM_AUTO_PATH = RKP_STATE + "/cam_auto";
   var camPkgs = {};
-  var MODE_PATH = "/data/adb/rkp_mfr_auto.mode";
-  var PROTECTED_PATH = "/data/adb/rkp_mfr_auto.protected";
+  var MODE_PATH = RKP_STATE + "/mode";
+  var PROTECTED_PATH = RKP_STATE + "/protected";
   // Mirror of kProtectedSystemPackages in zygisk/jni/main.cpp. The companion is the source of truth; the WebUI uses
   // this only to keep those built-in system apps out of the Apps list. Keep it in step if the native list changes.
   var PROTECTED_HARDCODED = ["com.android.camera", "com.android.camera2", "com.sec.android.app.camera", "com.oneplus.camera", "com.oplus.camera", "com.huawei.camera"];
@@ -1425,7 +1466,7 @@
   // ---- Backups (module/backup.sh): made before each change of the app list, the list mode and the settings file.
   var BACKUP_SH = "/data/adb/modules/rkp_mfr_auto/backup.sh";
   function bkSave(kind) { return 'sh "' + BACKUP_SH + '" save ' + kind + " >/dev/null 2>&1; "; }
-  var DEBUG_LOG_PATH = "/data/adb/rkp_mfr_auto.log";
+  var DEBUG_LOG_PATH = RKP_LOGS + "/log";
   var REPO_URL = "https://github.com/Najip/RKP-Mfr-Auto-Match";
   var USER_URL = "https://github.com/Najip";
   var THEME_KEY = "rkp_mfr_auto_theme";
@@ -1495,8 +1536,8 @@
       "card.keybox": "Keybox Check",
       "card.apps": "Detected Apps",
       "sb.title": "StrongBox detected on this phone",
-      "sb.body": "Your phone supports StrongBox (hardware-backed keystore). RKP Manufacturer Auto-Match only matches the manufacturer props to your keybox; it does not provide or fix StrongBox attestation. Detector apps (like Duck Detector) may still show StrongBox in red: this module is not the cause and cannot fix it, because it serves a different purpose. That part depends on your keystore module and the StrongBox keybox it serves.",
-      "sb.bodySettings": "Your phone supports StrongBox (hardware-backed keystore). RKP Manufacturer Auto-Match only matches the manufacturer props to your keybox; it does not provide or fix StrongBox attestation. Detector apps may still show StrongBox in red: this module is not the cause and cannot fix it, because it serves a different purpose. That part depends on your keystore module and the StrongBox keybox it serves.",
+      "sb.body": "Your phone has StrongBox. This module only matches the manufacturer to your keybox and can't fix StrongBox: detectors may still show it in red. That depends on your keystore module and its StrongBox keybox.",
+      "sb.bodySettings": "Your phone has StrongBox. This module only matches the manufacturer to your keybox and can't fix StrongBox: detectors may still show it in red. That depends on your keystore module and its StrongBox keybox.",
       "sb.ack": "I understand.",
       "sb.dismiss": "Dismiss",
       "rec.title": "Recommended modules",
@@ -1625,33 +1666,31 @@
       "kv.rkpMfr": "RKP map[3]",
       "kv.rkpVb": "RKP map[8] boot state",
       "vb.none": "not recorded",
-      "vb.forDuck": "for Duck",
-      "vb.forDuckApps": "for Duck + {n} app(s)",
       "vb.hidden": "hidden",
-      "vb.spoofed": "Real boot state: {real}. Duck Detector and the apps you picked see {seen}: the kernel patch rewrites it in their own processes only, {n}× since it loaded. The real value and every other app are unchanged.",
-      "vb.spoofedWait": "Real boot state: {real}. The kernel patch is loaded and Duck Detector and the apps you picked will see {seen} the next time they read the certificate (open them or scan again). The real value and every other app are unchanged.",
-      "vb.note": "This keybox's RKP certificate records the boot state \"{state}\". Google's RKP server signed it in when the phone this key came from was provisioned. Duck Detector checks that signature and, since its 16 Dec 2026 update, warns \"RKP verified boot\" for anything but green. The signed value cannot be changed, so a keybox whose RKP certificate records green, or no boot state, is the clean fix; the kernel patch (Settings) only changes what Duck and the apps you pick read, in their own processes.",
+      "vb.spoofed": "Real: {real}. Picked apps see {seen} ({n}× since load); nothing else changes.",
+      "vb.spoofedWait": "Real: {real}. Picked apps see {seen} on their next read; nothing else changes.",
+      "vb.note": "Your keybox's RKP certificate records \"{state}\", signed by Google, so it can't change. Detectors warn unless green. Fix: a green keybox, or the kernel patch (Settings) for picked apps.",
       "lkm.title": "Green boot state for picked apps (kernel)",
-      "lkm.desc": "A kernel object sets a CPU hardware breakpoint on the threads of the apps you pick (the Boot state switch under each app in the Apps tab), and rewrites the boot state they read to \"green\" — no code or GOT bytes change, so hook scans see nothing. The real device state and every other app are never changed.",
+      "lkm.desc": "A kernel object shows a green boot state to the apps you pick, via a CPU hardware breakpoint: no code changes for hook scans to find. Nothing else changes.",
       "lkm.apps": "Apps",
       "lkm.appsVal": "{n} app(s)",
       "lkm.pick": "Pick apps",
       "lkm.own.title": "Other kernels: build your own object",
-      "lkm.own.desc": "For a kernel the module ships no object for (non-GKI or custom): dump this kernel's info, build the object in your GitHub fork, then install it here.",
+      "lkm.own.desc": "No built-in object for this kernel (non-GKI or custom)? Dump its info, build the object in your GitHub fork, then install it here.",
       "lkm.own.object": "Object",
       "lkm.own.dump": "Dump kernel info",
       "lkm.own.install": "Install a file",
       "lkm.own.remove": "Remove mine",
       "lkm.own.guide": "Guide",
       "lkm.src.builtin": "built in ({kmi})",
-      "lkm.src.builtinPick": "built in ({kmi}, chosen by you)",
+      "lkm.src.builtinPick": "built in ({kmi}, manual)",
       "lkm.src.made": "made from {from} ({kmi})",
       "lkm.src.madeOld": "made from {from} for {for}: this phone now runs {now}, make it again",
       "lkm.src.custom": "yours, built for {rel}",
       "lkm.src.customOld": "yours, built for {rel} — this phone runs {now}: rebuild it",
       "lkm.src.none": "none for this kernel ({rel})",
       "lkm.dump.ok": "Saved {file} to Download. Upload it to custom-lkm/ in your fork (see the Guide).",
-      "lkm.dump.builtin": "Saved {file}. This kernel already has a built-in object, so you only need your own for a custom build.",
+      "lkm.dump.builtin": "Saved {file}. This kernel has a built-in object; you need your own only for a custom build.",
       "lkm.dump.blocked": "Saved {file}, but this kernel cannot load an object like this: {why}.",
       "lkm.dump.failed": "Could not write the kernel info to Download",
       "lkm.dump.toast": "Saved {file} to Download",
@@ -1674,15 +1713,18 @@
       "lkm.kmi.desc": "Auto reads it from the kernel's name. Custom GKI kernels often leave it out: choose yours.",
       "lkm.kmi.auto": "Auto ({kmi})",
       "lkm.kmi.autoNone": "Auto (not in the name)",
-      "lkm.kmi.set": "KMI {kmi}: used from the next load (tap Load now)",
+      "lkm.kmi.set": "KMI {kmi}: used from the next load (tap Hot load)",
       "lkm.kmi.setAuto": "KMI: detected from the kernel's name again",
       "lkm.kmi.failed": "Could not set the KMI",
       "lkm.make.title": "Make from the boot image",
-      "lkm.make.desc": "Reads the kernel in the partition you pick (init_boot holds none: its slot's boot is read), fits the object of its KMI to that exact kernel and loads it.",
+      "lkm.make.desc": "Reads the kernel from the partition you pick (for init_boot, its slot's boot), fits its KMI's object to that kernel and loads it.",
       "lkm.make.btn": "Make & load",
       "lkm.make.active": "{part} (active slot)",
       "lkm.make.noPart": "No boot partition found",
       "lkm.make.file": "Image file…",
+      "lkm.make.warn": "Only for a kernel the built-in object won't load on. If the made one won't load, nothing changes.",
+      "lkm.make.warnLoaded": "A working object is loaded already. Making replaces it; if the new one won't load, the old one stays.",
+      "lkm.make.anyway": "Make & load anyway",
       "fp.title.ko": "Choose your rkpvb.ko",
       "fp.title.img": "Choose a boot image",
       "fp.close": "Close",
@@ -1710,6 +1752,9 @@
       "fp.use.ko": "Install",
       "fp.use.img": "Make & load",
       "lkm.make.r.ok": "Made from {from} ({kmi}) — kernel patch: {state}",
+      "lkm.make.r.not-loaded": "Made from {from}, but it won't load ({state}): nothing changed",
+      "lkm.make.r.kept-old": "Made from {from}, but it won't load ({state}): the old one stays",
+      "lkm.make.r.lost-old": "Made from {from}, but it won't load ({state}), and the old one didn't go back in: the patch is off",
       "lkm.make.r.pick-kmi": "This kernel's name ({rel}) does not say its KMI: choose it under KMI, then make again",
       "lkm.make.r.other-kernel": "{from} holds {rel}, but the phone runs {now}: pick the active slot",
       "lkm.make.r.no-kernel": "That image holds no kernel (an init_boot): pick boot, or a boot image",
@@ -1724,20 +1769,29 @@
       "lkm.make.r.bad-source": "Pick a boot partition",
       "lkm.st.customMismatch": "your object was built for another kernel: rebuild it from a new dump",
       "lkm.status": "Kernel patch",
-      "lkm.load": "Load now",
-      "lkm.unload": "Unload",
+      "lkm.hotLoad": "Hot load",
+      "lkm.hotUnload": "Hot unload",
+      "lkm.loading": "Loading…",
+      "lkm.unloading": "Unloading…",
+      "lkm.st.stillLoaded": "still loaded (unload failed)",
+      "lkm.reload": "Last update",
+      "lkm.rl.same": "unchanged, kept",
+      "lkm.rl.reloaded": "reloaded, no reboot",
+      "lkm.rl.keptOld": "new one failed, old kept",
+      "lkm.rl.failed": "failed, now off",
+      "lkm.rl.notLive": "reboot to finish",
       "lkm.auto": "Load at every boot",
-      "lkm.autoDesc": "Off by default. Turn on only after a manual Load has worked. If a boot ever dies while loading the object, the next boot skips it and turns this off, so it cannot bootloop the phone.",
+      "lkm.autoDesc": "Turn on after a Hot load works. A boot that dies while loading turns this off, so it cannot bootloop.",
       "lkm.boot": "At last boot",
       "lkm.manage": "Kernel patch settings",
-      "lkm.notNeeded": "Your keybox's RKP certificate records green, or no boot state: there is nothing to warn about, so this is not needed.",
+      "lkm.notNeeded": "Your keybox's RKP certificate records green (or no boot state): nothing to fix.",
       "lkm.notNeededNoRkp": "Your keybox has no RKP certificate, so it records no boot state to warn about: this is not needed.",
       "lkm.perApp": "Boot state switch on each app",
-      "lkm.perAppDesc": "Adds a small Boot state switch under every app in the Apps tab: an app you turn on reads a green boot state, in its own process only. Duck Detector always gets it. Off: only Duck does; your picks are kept.",
+      "lkm.perAppDesc": "A Boot state switch on each app in Apps: those you turn on read green, in their own process only. Off keeps your picks.",
       "apps.vbPick": "Boot state",
       "apps.count.vbMore": " · boot state: {v} + Duck",
       "toast.vbSwitchOn": "Boot state switches on: your picked apps get it again",
-      "toast.vbSwitchOff": "Boot state switches off: only Duck Detector gets the green boot state",
+      "toast.vbSwitchOff": "Boot state switches off; your picks are kept",
       "toast.vbSwitchFailed": "Could not change the Boot state switch",
       "lkm.st.loaded": "loaded (kernel breakpoint)",
       "lkm.st.loadedInsmod": "loaded via insmod",
@@ -1758,10 +1812,40 @@
       "toast.lkmUnloaded": "Boot-state patch unloaded",
       "toast.lkmAuto": "Load at boot turned on",
       "toast.lkmAutoOff": "Load at boot turned off",
+      "lkm.mfr": "Manufacturer via kernel",
+      "lkm.mfrDesc": "While loaded, the kernel sets each app's manufacturer as it starts; Zygisk covers the rest. Off: Zygisk does it all.",
+      "toast.lkmMfrOn": "The kernel takes over the manufacturer where it can",
+      "toast.lkmMfrOff": "Zygisk does the manufacturer again",
       "kv.attestMfr": "Attestation ID manufacturer",
       "props.stockNote": "ro.product.manufacturer is left as it is on this phone: its own camera stops working with another value. Apps still get the keybox manufacturer.",
       "attest.note": "Oh My Keymint validates attestation IDs against config.toml, so this stays {attest} while the keybox manufacturer is {mfr}. This keeps key generation and Play Integrity working. For full consistency, set manufacturer under [device] in OMK config.toml to {mfr} and restart OMK.",
       "kv.zygisk": "Zygisk backend",
+      "kv.mode": "Mode",
+      "mode.zygisk": "Zygisk",
+      "mode.lkm": "LKM",
+      "mode.zygiskNotRequired": "LKM used, Zygisk not required",
+      "mode.zygiskFallback": "{z} apps",
+      "mode.note.lkmAll": "The kernel does it all; keybox and phone are both {mfr}.",
+      "mode.note.kernelZ": "Kernel: {k} apps. Zygisk: {z} (camera fix, Android 17, longer values).",
+      "banner.activeLkm.title": "Active via LKM ({mfr})",
+      "banner.activeLkm.desc": "The kernel does the work; Zygisk not required.",
+      "banner.activeLkm.descZ": "The kernel does the work; Zygisk covers {z} apps.",
+      "mode.note.lkmOff": "No Zygisk, and the kernel patch isn't loaded: Hot load it, or reboot.",
+      "banner.lkmOff.title": "Kernel patch not loaded",
+      "banner.lkmOff.desc": "No Zygisk here: Hot load the kernel patch in Settings, or reboot.",
+      "banner.activeLkm.descNoZ": "The kernel does the work; {z} apps would need Zygisk.",
+      "mode.note.notNeeded": "Keybox and phone are both {mfr}: nothing to change.",
+      "mode.note.kernel": "The kernel sets the manufacturer for {k} apps.",
+      "mode.note.kernelNoZygisk": "Kernel: {k} apps. {z} need Zygisk, which isn't installed.",
+      "mode.note.test": "mfr-test running on one app; sync to end it.",
+      "mode.note.off": "Neither Zygisk nor the kernel patch is running.",
+      "mode.why.notLoaded": "Kernel patch not loaded: load it to switch to LKM.",
+      "mode.why.noObject": "No kernel object for this kernel.",
+      "mode.why.switchedOff": "Manufacturer via kernel is off in Settings.",
+      "mode.why.notFound": "The kernel couldn't find Build's manufacturer in zygote.",
+      "mode.why.syncing": "Zygote restarted; the kernel takes over within a minute.",
+      "mode.why.oldObject": "The loaded kernel object is outdated: load it again.",
+      "mode.why.other": "The kernel can't take over now ({why}).",
       "kv.keystoreModule": "Keystore module",
       "kv.path": "Path",
       "common.none": "(none)",
@@ -1827,7 +1911,7 @@
       "settings.stock.desc": "Off by default. Turn this on if a DenyList/Unmount banking or UPI app breaks when global manufacturer is modified. Keeps global manufacturer stock and uses stealth Zygisk spoofing on non-whitelisted apps instead (requires reboot).",
       "settings.debugCard": "Debug Logging",
       "settings.debug.title": "Enable debug log",
-      "settings.debug.desc": "Logs the detected keystore module, Zygisk backend, keybox and prop state, package listing diagnostics, and per-app Zygisk actions to /data/adb/rkp_mfr_auto.log. Off by default. Found a problem? Turn it on, reboot, do what went wrong again, tap Capture Snapshot, then Report Issue: it opens a pre-filled GitHub issue. Please report there, not in chats.",
+      "settings.debug.desc": "Logs the detected keystore module, Zygisk backend, keybox and prop state, package listing diagnostics, and per-app Zygisk actions to /data/adb/rkp_mfr_auto/logs/log. Off by default. Found a problem? Turn it on, reboot, do what went wrong again, tap Capture Snapshot, then Report Issue: it opens a pre-filled GitHub issue. Please report there, not in chats.",
       "log.empty": "Debug log is empty.",
       "settings.langCard": "Language",
       "settings.lang.desc": "Follow the system language, or pick one manually.",
@@ -1888,7 +1972,7 @@
       "toast.logRefreshed": "Log refreshed.",
       "toast.logCopied": "Log copied.",
       "toast.logEmpty": "Log is empty.",
-      "toast.copyFailed": "Copy failed. File: /data/adb/rkp_mfr_auto.log",
+      "toast.copyFailed": "Copy failed. File: /data/adb/rkp_mfr_auto/logs/log",
       "toast.logCleared": "Log cleared.",
       "toast.hotApplied": "Hot-applied.",
       "toast.hotFailed": "Hot-apply failed.",
@@ -1952,8 +2036,8 @@
       "card.keybox": "密钥库检查",
       "card.apps": "检测到的应用",
       "sb.title": "检测到本机支持 StrongBox",
-      "sb.body": "你的手机支持 StrongBox（硬件级密钥库）。RKP Manufacturer Auto-Match 只负责让厂商属性与你的 keybox 保持一致，并不提供或修复 StrongBox 认证。检测器应用（如 Duck Detector）仍可能把 StrongBox 显示为红色：原因不在本模块，本模块用途不同，也无法修复。这取决于你的密钥库模块及其提供的 StrongBox keybox。",
-      "sb.bodySettings": "你的手机支持 StrongBox（硬件级密钥库）。RKP Manufacturer Auto-Match 只负责让厂商属性与你的 keybox 保持一致，并不提供或修复 StrongBox 认证。检测器应用仍可能把 StrongBox 显示为红色：原因不在本模块，本模块用途不同，也无法修复。这取决于你的密钥库模块及其提供的 StrongBox keybox。",
+      "sb.body": "你的手机支持 StrongBox。本模块只让制造商与 keybox 一致，无法修复 StrongBox：检测器仍可能把它显示为红色。这取决于你的密钥库模块及其 StrongBox keybox。",
+      "sb.bodySettings": "你的手机支持 StrongBox。本模块只让制造商与 keybox 一致，无法修复 StrongBox：检测器仍可能把它显示为红色。这取决于你的密钥库模块及其 StrongBox keybox。",
       "sb.ack": "我已了解。",
       "sb.dismiss": "关闭提示",
       "rec.title": "推荐模块",
@@ -2082,33 +2166,31 @@
       "kv.rkpMfr": "RKP map[3]",
       "kv.rkpVb": "RKP map[8] 启动状态",
       "vb.none": "未记录",
-      "vb.forDuck": "仅 Duck",
-      "vb.forDuckApps": "Duck 及 {n} 个应用",
       "vb.hidden": "已隐藏",
-      "vb.spoofed": "真实启动状态：{real}。Duck Detector 及你选择的应用看到的是 {seen}：内核补丁仅在它们自己的进程内改写它，加载以来已改写 {n} 次。真实值和其他所有应用都不受影响。",
-      "vb.spoofedWait": "真实启动状态：{real}。内核补丁已加载，Duck Detector 及你选择的应用下次读取证书时（打开它们或重新扫描）将看到 {seen}。真实值和其他所有应用都不受影响。",
-      "vb.note": "此密钥库的 RKP 证书记录的启动状态为“{state}”。这是该密钥所属手机在配置时由 Google 的 RKP 服务器签入证书的。Duck Detector 会校验该签名，并自 2026 年 12 月 16 日的更新起，对非 green 的值显示“RKP verified boot”警告。已签名的值无法被修改，记录为 green（或未记录启动状态）的密钥库才是干净的解决方案；内核补丁（设置）只改变 Duck 及你选择的应用在自身进程内读到的值。",
+      "vb.spoofed": "真实：{real}。所选应用看到 {seen}（加载后 {n} 次）；其他不变。",
+      "vb.spoofedWait": "真实：{real}。所选应用下次读取时看到 {seen}；其他不变。",
+      "vb.note": "你的 keybox 的 RKP 证书记录为“{state}”，由 Google 签名，无法更改。非 green 时检测器会警告。解决：使用 green 的 keybox，或在设置中为所选应用启用内核补丁。",
       "lkm.title": "为所选应用伪装启动状态（内核）",
-      "lkm.desc": "内核模块在你选择的应用（应用页中每个应用下方的启动状态开关）的线程上设置 CPU 硬件断点，把它们读到的启动状态改写为“green”——不改动任何代码或 GOT 字节，因此 hook 扫描无法发现。设备的真实状态和其他所有应用都不会被改变。",
+      "lkm.desc": "内核对象借助 CPU 硬件断点，让你选择的应用看到 green 启动状态：不改代码，hook 扫描无从发现。其他一切不变。",
       "lkm.apps": "应用",
       "lkm.appsVal": "{n} 个应用",
       "lkm.pick": "选择应用",
       "lkm.own.title": "其他内核：自行构建对象",
-      "lkm.own.desc": "适用于模块未附带对象的内核（非 GKI 或自定义内核）：导出此内核的信息，在你的 GitHub 分叉中构建对象，然后在此安装。",
+      "lkm.own.desc": "此内核（非 GKI 或自定义）没有内置对象？导出其信息，在你的 GitHub 分叉中构建对象，然后在此安装。",
       "lkm.own.object": "对象",
       "lkm.own.dump": "导出内核信息",
       "lkm.own.install": "安装文件",
       "lkm.own.remove": "移除我的对象",
       "lkm.own.guide": "指南",
       "lkm.src.builtin": "内置（{kmi}）",
-      "lkm.src.builtinPick": "内置（{kmi}，由你选择）",
+      "lkm.src.builtinPick": "内置（{kmi}，手动）",
       "lkm.src.made": "由 {from} 制作（{kmi}）",
       "lkm.src.madeOld": "由 {from} 为 {for} 制作：此手机现在运行 {now}，请重新制作",
       "lkm.src.custom": "你自己的，为 {rel} 构建",
       "lkm.src.customOld": "你自己的，为 {rel} 构建——此手机运行 {now}：请重新构建",
       "lkm.src.none": "此内核（{rel}）没有对象",
       "lkm.dump.ok": "已将 {file} 保存到下载目录。请上传到你分叉中的 custom-lkm/（见指南）。",
-      "lkm.dump.builtin": "已保存 {file}。此内核已有内置对象，只有自定义构建才需要你自己的对象。",
+      "lkm.dump.builtin": "已保存 {file}。此内核已有内置对象；只有自定义构建才需要你自己的对象。",
       "lkm.dump.blocked": "已保存 {file}，但此内核无法加载此类对象：{why}。",
       "lkm.dump.failed": "无法将内核信息写入下载目录",
       "lkm.dump.toast": "已将 {file} 保存到下载目录",
@@ -2131,15 +2213,18 @@
       "lkm.kmi.desc": "自动：从内核名称读取。自定义 GKI 内核常常不含它：请自行选择。",
       "lkm.kmi.auto": "自动（{kmi}）",
       "lkm.kmi.autoNone": "自动（名称中没有）",
-      "lkm.kmi.set": "KMI {kmi}：下次加载时使用（点“立即加载”）",
+      "lkm.kmi.set": "KMI {kmi}：下次加载时使用（点“热加载”）",
       "lkm.kmi.setAuto": "KMI：重新从内核名称识别",
       "lkm.kmi.failed": "无法设置 KMI",
       "lkm.make.title": "从启动镜像制作",
-      "lkm.make.desc": "读取你所选分区中的内核（init_boot 中没有内核：改为读取同一槽位的 boot），把对应 KMI 的对象适配到该内核并加载。",
+      "lkm.make.desc": "从你选择的分区读取内核（init_boot 则读取其槽位的 boot），为该内核适配其 KMI 的对象并加载。",
       "lkm.make.btn": "制作并加载",
       "lkm.make.active": "{part}（当前槽位）",
       "lkm.make.noPart": "未找到启动分区",
       "lkm.make.file": "镜像文件…",
+      "lkm.make.warn": "仅适用于内置对象无法加载的内核。若制作的对象无法加载，不会有任何更改。",
+      "lkm.make.warnLoaded": "已加载可用的对象。制作会替换它；若新的无法加载，将保留旧的。",
+      "lkm.make.anyway": "仍然制作并加载",
       "fp.title.ko": "选择你的 rkpvb.ko",
       "fp.title.img": "选择启动镜像",
       "fp.close": "关闭",
@@ -2167,6 +2252,9 @@
       "fp.use.ko": "安装",
       "fp.use.img": "制作并加载",
       "lkm.make.r.ok": "已由 {from} 制作（{kmi}）——内核补丁：{state}",
+      "lkm.make.r.not-loaded": "已由 {from} 制作，但无法加载（{state}）：未做任何更改",
+      "lkm.make.r.kept-old": "已由 {from} 制作，但无法加载（{state}）：保留旧的对象",
+      "lkm.make.r.lost-old": "已由 {from} 制作，但无法加载（{state}），旧的对象也未能重新加载：内核补丁已关闭",
       "lkm.make.r.pick-kmi": "此内核的名称（{rel}）中没有 KMI：请在 KMI 中选择后再制作",
       "lkm.make.r.other-kernel": "{from} 中是 {rel}，但手机运行的是 {now}：请选择当前槽位",
       "lkm.make.r.no-kernel": "该镜像中没有内核（init_boot）：请选择 boot 或启动镜像",
@@ -2181,20 +2269,29 @@
       "lkm.make.r.bad-source": "请选择启动分区",
       "lkm.st.customMismatch": "你的对象是为其他内核构建的：请用新的导出信息重新构建",
       "lkm.status": "内核补丁",
-      "lkm.load": "立即加载",
-      "lkm.unload": "卸载",
+      "lkm.hotLoad": "热加载",
+      "lkm.hotUnload": "热卸载",
+      "lkm.loading": "正在加载…",
+      "lkm.unloading": "正在卸载…",
+      "lkm.st.stillLoaded": "仍已加载（卸载失败）",
+      "lkm.reload": "上次更新",
+      "lkm.rl.same": "未变化，保留",
+      "lkm.rl.reloaded": "已重新加载，无需重启",
+      "lkm.rl.keptOld": "新的失败，保留旧的",
+      "lkm.rl.failed": "失败，已关闭",
+      "lkm.rl.notLive": "重启以完成",
       "lkm.auto": "每次开机加载",
-      "lkm.autoDesc": "默认关闭。请仅在手动“加载”成功后开启。若某次开机在加载对象时崩溃，下次开机会跳过加载并自动关闭此选项，因此不会导致手机 bootloop。",
+      "lkm.autoDesc": "热加载成功后再开启。若开机加载时崩溃，会自动关闭此项，不会 bootloop。",
       "lkm.boot": "上次开机",
       "lkm.manage": "内核补丁设置",
-      "lkm.notNeeded": "你的密钥库 RKP 证书记录为 green，或未记录启动状态：不会因此出现警告，因此无需此功能。",
+      "lkm.notNeeded": "你的 keybox 的 RKP 证书记录为 green（或未记录启动状态）：无需修复。",
       "lkm.notNeededNoRkp": "你的密钥库没有 RKP 证书，因此没有会引起警告的启动状态：无需此功能。",
       "lkm.perApp": "每个应用的启动状态开关",
-      "lkm.perAppDesc": "在应用页每个应用下方添加一个小的启动状态开关：开启的应用读到 green 启动状态，仅在其自身进程内。Duck Detector 始终获得。关闭：只有 Duck 获得；你的选择会保留。",
+      "lkm.perAppDesc": "在应用页每个应用下方添加启动状态开关：开启的应用在自身进程内读到 green。关闭时保留你的选择。",
       "apps.vbPick": "启动状态",
       "apps.count.vbMore": " · 启动状态：{v} 个 + Duck",
       "toast.vbSwitchOn": "启动状态开关已开启：你选择的应用重新获得它",
-      "toast.vbSwitchOff": "启动状态开关已关闭：只有 Duck Detector 获得绿色启动状态",
+      "toast.vbSwitchOff": "启动状态开关已关闭；你的选择已保留",
       "toast.vbSwitchFailed": "无法更改启动状态开关",
       "lkm.st.loaded": "已加载（内核断点）",
       "lkm.st.loadedInsmod": "已通过 insmod 加载",
@@ -2215,10 +2312,40 @@
       "toast.lkmUnloaded": "已卸载启动状态补丁",
       "toast.lkmAuto": "已开启开机加载",
       "toast.lkmAutoOff": "已关闭开机加载",
+      "lkm.mfr": "内核设置制造商",
+      "lkm.mfrDesc": "加载后，内核在每个应用启动时设置其制造商；其余由 Zygisk 处理。关闭：全部由 Zygisk 处理。",
+      "toast.lkmMfrOn": "内核会在可能时接管制造商",
+      "toast.lkmMfrOff": "制造商重新由 Zygisk 处理",
       "kv.attestMfr": "认证 ID 厂商",
       "props.stockNote": "在这台手机上 ro.product.manufacturer 保持原值：改成其他值后系统自带相机无法工作。应用仍会获得 keybox 的厂商。",
       "attest.note": "Oh My Keymint 会用 config.toml 校验认证 ID，因此这里保持 {attest}，而密钥库厂商为 {mfr}。这样可保证密钥生成和 Play Integrity 正常。如需完全一致，可将 OMK config.toml 中 [device] 的 manufacturer 改为 {mfr} 并重启 OMK。",
       "kv.zygisk": "Zygisk 后端",
+      "kv.mode": "模式",
+      "mode.zygisk": "Zygisk",
+      "mode.lkm": "LKM",
+      "mode.zygiskNotRequired": "使用 LKM，无需 Zygisk",
+      "mode.zygiskFallback": "{z} 个应用",
+      "mode.note.lkmAll": "内核完成全部工作；keybox 和手机都是 {mfr}。",
+      "mode.note.kernelZ": "内核：{k} 个应用。Zygisk：{z} 个（相机修复、Android 17、较长的值）。",
+      "banner.activeLkm.title": "已生效：LKM（{mfr}）",
+      "banner.activeLkm.desc": "由内核完成工作；无需 Zygisk。",
+      "banner.activeLkm.descZ": "由内核完成工作；Zygisk 处理 {z} 个应用。",
+      "mode.note.lkmOff": "没有 Zygisk，内核补丁也未加载：请热加载或重启。",
+      "banner.lkmOff.title": "内核补丁未加载",
+      "banner.lkmOff.desc": "没有 Zygisk：请在设置中热加载内核补丁，或重启。",
+      "banner.activeLkm.descNoZ": "由内核完成工作；{z} 个应用需要 Zygisk。",
+      "mode.note.notNeeded": "keybox 和手机都是 {mfr}：无需更改。",
+      "mode.note.kernel": "内核为 {k} 个应用设置制造商。",
+      "mode.note.kernelNoZygisk": "内核：{k} 个应用。{z} 个需要 Zygisk，但未安装。",
+      "mode.note.test": "一个应用正在 mfr-test；运行 sync 结束。",
+      "mode.note.off": "Zygisk 和内核补丁都未运行。",
+      "mode.why.notLoaded": "内核补丁未加载：加载后切换到 LKM。",
+      "mode.why.noObject": "此内核没有内核对象。",
+      "mode.why.switchedOff": "“内核设置制造商”已在设置中关闭。",
+      "mode.why.notFound": "内核未在 zygote 中找到 Build 的制造商。",
+      "mode.why.syncing": "Zygote 已重启；内核将在一分钟内接管。",
+      "mode.why.oldObject": "已加载的内核对象过旧：请重新加载。",
+      "mode.why.other": "内核目前无法接管（{why}）。",
       "kv.keystoreModule": "密钥库模块",
       "kv.path": "路径",
       "common.none": "（无）",
@@ -2284,7 +2411,7 @@
       "settings.stock.desc": "默认关闭。若修改全局厂商会导致处于 DenyList/卸载状态的应用（银行、UPI）异常，请开启此项。全局厂商保持原始值，改为对非白名单应用使用隐蔽的 Zygisk 伪装（需要重启）。",
       "settings.debugCard": "调试日志",
       "settings.debug.title": "启用调试日志",
-      "settings.debug.desc": "将检测到的密钥库模块、Zygisk 后端、密钥库与属性状态、应用列表诊断信息以及每个应用的 Zygisk 行为记录到 /data/adb/rkp_mfr_auto.log。默认关闭。遇到问题？开启后重启，重现问题，点“抓取快照”，再点“反馈问题”：会打开预填的 GitHub 问题页面。请在那里反馈，不要在聊天中发送。",
+      "settings.debug.desc": "将检测到的密钥库模块、Zygisk 后端、密钥库与属性状态、应用列表诊断信息以及每个应用的 Zygisk 行为记录到 /data/adb/rkp_mfr_auto/logs/log。默认关闭。遇到问题？开启后重启，重现问题，点“抓取快照”，再点“反馈问题”：会打开预填的 GitHub 问题页面。请在那里反馈，不要在聊天中发送。",
       "log.empty": "调试日志为空。",
       "settings.langCard": "语言",
       "settings.lang.desc": "跟随系统语言，或手动选择。",
@@ -2345,7 +2472,7 @@
       "toast.logRefreshed": "日志已刷新。",
       "toast.logCopied": "日志已复制。",
       "toast.logEmpty": "日志为空。",
-      "toast.copyFailed": "复制失败。文件：/data/adb/rkp_mfr_auto.log",
+      "toast.copyFailed": "复制失败。文件：/data/adb/rkp_mfr_auto/logs/log",
       "toast.logCleared": "日志已清除。",
       "toast.hotApplied": "已立即应用。",
       "toast.hotFailed": "立即应用失败。",
@@ -2470,7 +2597,7 @@
   // Slow jobs run in the background: KernelSU's WebUI freezes the page while a root command runs, so a long one (load,
   // dump, install, save log) would also stop the busy spinner. The job writes its output to files and the page asks for
   // them every half second with short commands, as the OMK WebUI addon does.
-  var BG_DIR = "/data/adb/rkp_mfr_auto_bg";
+  var BG_DIR = RKP_HOME + "/bg";
   function shq(v) { return "'" + String(v).replace(/'/g, "'\\''") + "'"; }
   function ksuExecBg(cmd) {
     var base = BG_DIR + "/" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -2897,6 +3024,7 @@
   function loadStatus() {
     return ksuExec(runScriptCmd("--status")).then(function (res) {
       if (res.errno !== 0 && !res.stdout) {
+        bannerD = null;      // a later kernel status must not draw old data over this
         setBanner("warn", t("banner.couldNotRead.title"), res.stderr || t("banner.couldNotRead.desc"), "RKP-01");
         renderPropsHealth({});
         return;
@@ -2933,7 +3061,9 @@
       renderVb();
       renderVbSetting();
       if (appsLoaded) renderWhitelist();   // the Boot state switches follow what the keybox records
-      if (vbReal && vbReal !== "none" && vbReal !== "green") loadLkmStatus();
+      modeSt = { known: true, rkp: rkpMfr, real: data.REAL_MFR || "", zygisk: zygiskBackend, lkmOnly: data.LKM_ONLY === "1" };
+      renderMode();
+      loadLkmStatus();
       var attestNote = document.getElementById("attestNote");
       if (attestMfr && rkpMfr && attestMfr !== rkpMfr) {
         attestNote.textContent = t("attest.note", { attest: attestMfr, mfr: rkpMfr });
@@ -2942,9 +3072,7 @@
         attestNote.style.display = "none";
         attestNote.textContent = "";
       }
-      document.getElementById("zygiskVal").innerHTML = zygiskBackend
-        ? '<span class="pill ok">' + escapeHtml(zygiskBackend) + "</span>"
-        : '<span class="pill warn">' + escapeHtml(t("common.missing")) + "</span>";
+      // the Zygisk backend row and the banner depend on the mode too: renderMode draws them (see modeInfo)
       document.getElementById("propMfr").textContent = curMfr;
       document.getElementById("propVendorMfr").textContent = curVendor;
       document.getElementById("propAttestMfr").textContent = curAttest;
@@ -2964,32 +3092,13 @@
       renderConflicts(data.CONFLICTS || "", data.PROP_MISMATCH || "", rkpMfr);
       renderPropsHealth(data);
 
-      var kbTypeEl = document.getElementById("kbType");
-      if (!zygiskBackend) {
-        kbTypeEl.innerHTML = isRkp ? '<span class="pill ok">RKP</span>' : '<span class="pill info">-</span>';
-        setBanner("warn", t("banner.zygiskMissing.title"), t("banner.zygiskMissing.desc"), "RKP-02");
-      } else if (!kbPath) {
-        kbTypeEl.innerHTML = '<span class="pill warn">' + escapeHtml(t("common.missing")) + "</span>";
-        if (hasWarn(data.WARNINGS, "module_disabled")) {
-          setBanner("warn", t("banner.disabled.title"), t("banner.disabled.desc"), "RKP-03");
-        } else {
-          setBanner("warn", t("banner.noKeybox.title"), t("banner.noKeybox.desc"), "RKP-04");
-        }
-      } else if (!isRkp) {
-        kbTypeEl.innerHTML = '<span class="pill info">' + escapeHtml(t("common.nonRkp")) + "</span>";
-        setBanner("info", t("banner.nonRkp.title"), t("banner.nonRkp.desc"), "RKP-05");
-      } else if (!rkpMfr) {
-        kbTypeEl.innerHTML = '<span class="pill info">' + escapeHtml(t("common.noMap3")) + "</span>";
-        setBanner("info", t("banner.noMap3.title"), t("banner.noMap3.desc"), "RKP-06");
-      } else {
-        kbTypeEl.innerHTML = '<span class="pill ok">RKP</span>';
-        setBanner("ok", t("banner.active.title", { zygisk: zygiskBackend, mfr: rkpMfr }), t("banner.active.desc"));
-      }
+      bannerD = { zygisk: zygiskBackend, kbPath: kbPath, isRkp: isRkp, rkpMfr: rkpMfr, warnings: data.WARNINGS, lkmOnly: data.LKM_ONLY === "1" };
+      renderMode();
     });
   }
 
   // App list mode: "black" (default) = every app keeps its real manufacturer except the listed ones; "white" = only the
-  // listed apps keep it. The file /data/adb/rkp_mfr_auto.mode holds "black" or "white"; missing = black.
+  // listed apps keep it. The file state/mode holds "black" or "white"; missing = black.
   var listMode = "black";
   function setI18nKey(id, key) {
     var el = document.getElementById(id);
@@ -3018,7 +3127,7 @@
   function setListMode(mode) {
     if (mode !== "white") mode = "black";
     if (mode === listMode) return Promise.resolve();
-    return ksuExec(bkSave("mode") + "printf '%s\\n' " + mode + ' > "' + MODE_PATH + '" && chmod 0644 "' + MODE_PATH + '" 2>/dev/null').then(function (res) {
+    return ksuExec(bkSave("mode") + "printf '%s\\n' " + mode + ' > "' + MODE_PATH + '" && chmod 0644 "' + MODE_PATH + '" 2>/dev/null' + KMFR_SYNC).then(function (res) {
       if (res.errno !== 0) { showToast(t("toast.modeFailed"), 0, "SET-02"); return; }
       listMode = mode;
       renderAppsMode();
@@ -3113,7 +3222,7 @@
     var showSys = document.getElementById("showSystemToggle").checked;
     countEl.textContent = t("common.loading");
     var listP = ksuExec(runScriptCmd(showSys ? "--list-apps all" : "--list-apps"));
-    // the list file, then the Pixel Camera packages the module found (rkp_mfr_auto.cam_auto: only on a real Pixel or a
+    // the list file, then the Pixel Camera packages the module found (state/cam_auto: only on a real Pixel or a
     // Pixel based ROM, checked at boot). --list-apps leaves those out, and so must the "not installed" entries below.
     var fileP = ksuExec('cat "' + EXCLUDE_PATH + '" 2>/dev/null; echo "@@CAM"; cat "' + CAM_AUTO_PATH + '" 2>/dev/null; echo "@@PROT"; cat "' + PROTECTED_PATH + '" 2>/dev/null; echo "@@VB"; cat "' + VB_APPS_PATH + '" 2>/dev/null');
     return Promise.all([listP, fileP]).then(function (rr) {
@@ -3293,7 +3402,7 @@
       .map(function (a) { return a.pkg; })
       .filter(function (p) { return PKG_RE.test(p) && !isAlwaysHandled(p); });
     var payload = custom.join("\\n") + (custom.length ? "\\n" : "");
-    return ksuExec(bkSave("exclude") + 'printf \'' + payload + '\' > "' + EXCLUDE_PATH + '" && chmod 0644 "' + EXCLUDE_PATH + '" 2>/dev/null').then(function (res) {
+    return ksuExec(bkSave("exclude") + 'printf \'' + payload + '\' > "' + EXCLUDE_PATH + '" && chmod 0644 "' + EXCLUDE_PATH + '" 2>/dev/null' + KMFR_SYNC).then(function (res) {
       if (res.errno === 0) {
         showToast(t("toast.wlSaved"));
       } else {
@@ -3341,7 +3450,7 @@
 
   // ---- Updates (Settings). Three channels, all looked up in one press (one GitHub request, no login):
   //   release  newest full release        pre  newest release or pre-release (never the rolling canary)
-  //   canary   the newest CI build: a pre-release tagged vX.Y.Z-canary-<sha> (CI deletes the older ones)
+  //   canary   the newest CI build: a pre-release tagged vX.Y.Z-canary-<build> (CI deletes the older ones)
   // The zip is downloaded and installed by post-fs-data.sh --self-update (this repository's releases only).
   var UPD_KEY = "rkp_mfr_auto_upd_channel";
   var UPD_CHANNELS = ["release", "pre", "canary"];
@@ -3399,8 +3508,9 @@
     }
     return { url: "", size: 0, sha: "" };
   }
-  // canary: a pre-release tagged vX.Y.Z-canary-<sha> (CI keeps only the newest one) with one zip
-  // rkp-mfr-auto-canary-<vX.Y.Z>-<sha>.zip and "versionCode: N" in its notes. module.prop then says vX.Y.Z-canary-<sha>.
+  // canary: a pre-release tagged vX.Y.Z-canary-<build> (CI keeps only the newest one; older builds: vX.Y.Z-canary-<sha>-b<run>)
+  // with one zip rkp-mfr-auto-canary-<vX.Y.Z>-<sha>.zip and "versionCode: N" in its notes. module.prop says the same short
+  // version as the tag; an older canary's is vX.Y.Z-canary-<sha>.
   function canaryOf(rel) {
     if (!rel || rel.draft) return null;
     var a = rel.assets || [];
@@ -3409,7 +3519,8 @@
       if (mm) {
         var c = /^versionCode:\s*(\d+)\s*$/m.exec(String(rel.body || ""));
         var u = String(a[i].browser_download_url || "");
-        return { tag: mm[1] + "-canary-" + mm[2], code: c ? +c[1] : 0, zip: u.indexOf(UPD_DL) === 0 ? u : "", size: a[i].size || 0, sha: a[i].digest || "", url: rel.html_url || (REPO_URL + "/releases") };
+        var tg = String(rel.tag_name || "");
+        return { tag: /^v\d+\.\d+\.\d+-canary-\d+(\.\d+)?$/.test(tg) ? tg : mm[1] + "-canary-" + mm[2], code: c ? +c[1] : 0, zip: u.indexOf(UPD_DL) === 0 ? u : "", size: a[i].size || 0, sha: a[i].digest || "", url: rel.html_url || (REPO_URL + "/releases") };
       }
     }
     return null;
@@ -3482,7 +3593,7 @@
   }
   // The line on the module card in the manager: "⬆️ Update: vX (Channel)" while the chosen channel has a newer build, written
   // after each check and when the channel changes. Any install removes it (customize.sh).
-  var UPD_NOTE_FILE = "/data/adb/rkp_mfr_auto.update.note";
+  var UPD_NOTE_FILE = RKP_STATE + "/update.note";
   function writeUpdNote() {
     if (!updLatest) return Promise.resolve();
     var sl = updLatest[updChannel()];
@@ -3529,16 +3640,16 @@
   // at the top of Home. The last answer from GitHub is kept and reused for AUTO_GAP while this version is installed, so
   // opening the WebUI often does not use up GitHub's 60 requests an hour. "Later" hides a prompt until a newer version
   // comes (one line each in LATER_FILE: "self|<channel>|<tag>" or "x|<module>|<tag>").
-  var AUTO_FILE = "/data/adb/rkp_mfr_auto.update_autocheck";
-  var CACHE_FILE = "/data/adb/rkp_mfr_auto.update_cache.json";
-  var LATER_FILE = "/data/adb/rkp_mfr_auto.update_later";
+  var AUTO_FILE = RKP_STATE + "/update_autocheck";
+  var CACHE_FILE = RKP_STATE + "/update_cache.json";
+  var LATER_FILE = RKP_STATE + "/update_later";
   var AUTO_GAP = 6 * 3600 * 1000;
   var updAuto = false, updLater = [], crossUpd = null;
   // The companion module (OMK WebUI addon). Its WebUI writes this note when it finds a newer version on its chosen
   // channel (any install of it removes the note). While linked to the OhMyKeymint card its WebUI opens from that card.
   var ADDON = { id: "omk_control", ids: "omk_control oh_my_keymint", name: "OMK WebUI addon", note: "/data/adb/omk_control/self_update.note", repo: "https://github.com/Najip/OhMyKeymint-webui-addon" };
   var CROSS_SH = "/data/adb/modules/rkp_mfr_auto/crosswebui.sh";
-  var CROSS_OUT = "/data/adb/rkp_mfr_auto.cross";
+  var CROSS_OUT = RKP_STATE + "/cross";
   function b64utf8(str) { return btoa(unescape(encodeURIComponent(str))); }
   function saveUpdCache() {
     if (!updLatest) return;
@@ -3677,8 +3788,8 @@
   }
 
   // ---- Progress: one bar (download 0-60 %, install 60-100 %, then the close countdown) and the live output under it.
-  var PROG_FILE = "/data/adb/rkp_mfr_auto.update.progress";
-  var ZIP_FILE = "/data/adb/rkp_mfr_auto_tmp/rkp_mfr_auto_update.zip";
+  var PROG_FILE = RKP_STATE + "/update.progress";
+  var ZIP_FILE = RKP_HOME + "/tmp/rkp_mfr_auto_update.zip";
   var FAIL_KEY = "rkp_mfr_auto_upd_failcount";
   var updFailed = "", updFailCount = 0;
   function progShow(on) { document.getElementById("updProg").style.display = on ? "flex" : "none"; }
@@ -4528,12 +4639,11 @@
     }
     var real = '<span class="pill ' + (vbReal === "green" ? "ok" : "warn") + '">' + escapeHtml(vbReal) + "</span>";
     if (vbReal === "green") { el.innerHTML = real; note.style.display = "none"; return; }
-    // Not green. With the kernel patch loaded Duck reads green ("red" has no room: key 8 is hidden instead).
+    // Not green. With the kernel patch loaded the picked apps read green ("red" has no room: key 8 is hidden instead).
     var spoofed = lkmSt.STATE === "loaded";
     var seen = vbReal === "red" ? t("vb.hidden") : "green";
     el.innerHTML = spoofed
-      ? real + '<span class="vb-to">&rarr;</span><span class="pill ok">' + escapeHtml(seen) + '</span><span class="vb-for">' +
-        escapeHtml((parseInt(lkmSt.APPS || "0", 10) || 0) > 0 ? t("vb.forDuckApps", { n: parseInt(lkmSt.APPS, 10) }) : t("vb.forDuck")) + "</span>"
+      ? real + '<span class="vb-to">&rarr;</span><span class="pill ok">' + escapeHtml(seen) + "</span>"
       : real;
     var n = parseInt(lkmSt.PATCHED || "", 10);
     dyn(document.getElementById("vbNoteText")).textContent = !spoofed ? t("vb.note", { state: vbReal })
@@ -4552,13 +4662,98 @@
 
   // --- boot-state LKM control (Settings card; Home shows only the result on the Keybox card; the apps it covers
   //     besides Duck are picked in the Apps tab, Boot state) ---
+  // ---- Mode (Home): LKM or Zygisk. LKM when the kernel object is loaded and does what this phone needs: the boot state,
+  // and Build's manufacturer through the kernel path (rkpvb_lkm.sh mfr, kept in step by its keeper) unless no app needs
+  // another one. Zygisk otherwise. In LKM mode the Zygisk backend row says whether Zygisk is still needed (for the apps
+  // the kernel cannot cover: the camera fix, Android 17 detectors, a value of another length), and the banner says LKM.
+  // modeSt and bannerD come from post-fs-data.sh --status, lkmSt from rkpvb_lkm.sh status.
+  var modeSt = { known: false, rkp: "", real: "", zygisk: "" };
+  var bannerD = null;
+  function modeInfo() {
+    var lk = lkmSt || {}, ms = lk.MFR_STATE || "", why = lk.MFR_REASON || "";
+    var notNeeded = !!modeSt.rkp && (modeSt.rkp === modeSt.real || why === "not-needed");
+    var lkm = lk.STATE === "loaded" && (notNeeded || ms === "on");
+    var z = parseInt(lk.MFR_ZAPPS || "0", 10) || 0;
+    return { lkm: lkm, notNeeded: notNeeded, test: ms === "on" && why === "test", why: why, src: lk.SRC || "", known: !!lk.STATE,
+      k: parseInt(lk.MFR_KAPPS || "0", 10) || 0, z: z, zygNeeded: !lkm || (!notNeeded && why !== "test" && z > 0) };
+  }
+  function renderMode() {
+    if (!modeSt.known) return;
+    var mi = modeInfo(), cls = "info", msg = "", btn = false;
+    if (modeSt.lkmOnly && !mi.lkm) {
+      cls = "warn"; msg = t("mode.note.lkmOff"); btn = true;
+    } else if (mi.lkm) {
+      cls = "ok";
+      if (mi.notNeeded) msg = t("mode.note.lkmAll", { mfr: modeSt.rkp });
+      else if (mi.test) msg = t("mode.note.test");
+      else if (mi.z > 0 && !modeSt.zygisk) { cls = "warn"; msg = t("mode.note.kernelNoZygisk", { k: mi.k, z: mi.z }); }
+      else if (mi.z > 0) msg = t("mode.note.kernelZ", { k: mi.k, z: mi.z });
+      else msg = t("mode.note.kernel", { k: mi.k });
+    } else if (mi.notNeeded) {
+      msg = t("mode.note.notNeeded", { mfr: modeSt.rkp });
+    } else if (!modeSt.zygisk && modeSt.rkp) {
+      cls = "warn"; msg = t("mode.note.off");
+    } else if (modeSt.rkp && mi.known) {
+      if (mi.why === "not-loaded") { if (mi.src && mi.src !== "none") { msg = t("mode.why.notLoaded"); btn = true; } else msg = t("mode.why.noObject"); }
+      else if (mi.why === "switched-off") { msg = t("mode.why.switchedOff"); btn = true; }
+      else if (mi.why === "not-found") msg = t("mode.why.notFound");
+      else if (mi.why === "zygote-restarted" || mi.why === "not-synced") msg = t("mode.why.syncing");
+      else if (mi.why === "old-object") { msg = t("mode.why.oldObject"); btn = true; }
+      else msg = t("mode.why.other", { why: mi.why || "?" });
+    }
+    document.getElementById("modeVal").innerHTML = '<span class="pill ' + cls + '">' + escapeHtml(t(mi.lkm || modeSt.lkmOnly ? "mode.lkm" : "mode.zygisk")) + "</span>";
+    document.getElementById("modeNoteText").textContent = msg;
+    document.getElementById("modeNote").style.display = msg ? "" : "none";
+    document.getElementById("modeBtnRow").style.display = btn ? "" : "none";
+    // Zygisk backend: not required in LKM mode when the kernel covers everything; a fallback when it covers most
+    var zv = document.getElementById("zygiskVal");
+    if (mi.lkm && !mi.zygNeeded) zv.innerHTML = '<span class="pill ok">' + escapeHtml(t("mode.zygiskNotRequired")) + "</span>";
+    else if (modeSt.zygisk) zv.innerHTML = '<span class="pill ok">' + escapeHtml(modeSt.zygisk) + "</span>" +
+      (mi.lkm && mi.z > 0 ? ' <span class="pill info">' + escapeHtml(t("mode.zygiskFallback", { z: mi.z })) + "</span>" : "");
+    else zv.innerHTML = '<span class="pill warn">' + escapeHtml(t("common.missing")) + "</span>";
+    renderBanner(mi);
+  }
+  // The banner at the top of Home, most important first. A missing Zygisk is only a problem while Zygisk is needed.
+  function renderBanner(mi) {
+    var d = bannerD;
+    if (!d) return;
+    var kbTypeEl = document.getElementById("kbType");
+    if (!d.zygisk && d.lkmOnly && !mi.lkm) {
+      kbTypeEl.innerHTML = d.isRkp ? '<span class="pill ok">RKP</span>' : '<span class="pill info">-</span>';
+      setBanner("warn", t("banner.lkmOff.title"), t("banner.lkmOff.desc"), "RKP-08");
+    } else if (!d.zygisk && mi.zygNeeded && !d.lkmOnly) {
+      kbTypeEl.innerHTML = d.isRkp ? '<span class="pill ok">RKP</span>' : '<span class="pill info">-</span>';
+      setBanner("warn", t("banner.zygiskMissing.title"), t("banner.zygiskMissing.desc"), "RKP-02");
+    } else if (!d.kbPath) {
+      kbTypeEl.innerHTML = '<span class="pill warn">' + escapeHtml(t("common.missing")) + "</span>";
+      if (hasWarn(d.warnings, "module_disabled")) {
+        setBanner("warn", t("banner.disabled.title"), t("banner.disabled.desc"), "RKP-03");
+      } else {
+        setBanner("warn", t("banner.noKeybox.title"), t("banner.noKeybox.desc"), "RKP-04");
+      }
+    } else if (!d.isRkp) {
+      kbTypeEl.innerHTML = '<span class="pill info">' + escapeHtml(t("common.nonRkp")) + "</span>";
+      setBanner("info", t("banner.nonRkp.title"), t("banner.nonRkp.desc"), "RKP-05");
+    } else if (!d.rkpMfr) {
+      kbTypeEl.innerHTML = '<span class="pill info">' + escapeHtml(t("common.noMap3")) + "</span>";
+      setBanner("info", t("banner.noMap3.title"), t("banner.noMap3.desc"), "RKP-06");
+    } else if (mi.lkm) {
+      kbTypeEl.innerHTML = '<span class="pill ok">RKP</span>';
+      setBanner("ok", t("banner.activeLkm.title", { mfr: d.rkpMfr }), mi.z > 0 && !mi.notNeeded && !mi.test
+        ? t(d.zygisk ? "banner.activeLkm.descZ" : "banner.activeLkm.descNoZ", { z: mi.z }) : t("banner.activeLkm.desc"));
+    } else {
+      kbTypeEl.innerHTML = '<span class="pill ok">RKP</span>';
+      setBanner("ok", t("banner.active.title", { zygisk: d.zygisk, mfr: d.rkpMfr }), t("banner.active.desc"));
+    }
+  }
+
   function lkmStateLabel(state) {
     var map = {
       "loaded": "lkm.st.loaded", "loaded-insmod": "lkm.st.loadedInsmod", "off": "lkm.st.off",
       "no-duck": "lkm.st.noDuck", "no-kmi": "lkm.st.noKmi", "no-ko": "lkm.st.noKo",
       "no-va": "lkm.st.noVa", "load-failed": "lkm.st.failed",
       "pending": "lkm.st.pending", "boot-guard": "lkm.st.bootGuard", "boot-none": "lkm.st.none",
-      "custom-mismatch": "lkm.st.customMismatch"
+      "custom-mismatch": "lkm.st.customMismatch", "still-loaded": "lkm.st.stillLoaded"
     };
     return map[state] ? t(map[state]) : (state || t("lkm.st.off"));
   }
@@ -4572,6 +4767,14 @@
       lkmSt = st;
       renderVb();
       syncLkmNeeded();
+      renderMode();
+      renderLkmToggle();
+      var rl = { same: "lkm.rl.same", reloaded: "lkm.rl.reloaded", "kept-old": "lkm.rl.keptOld", failed: "lkm.rl.failed", "not-live": "lkm.rl.notLive" }[st.RELOAD || ""];
+      document.getElementById("lkmReloadRow").style.display = rl ? "" : "none";
+      dyn(document.getElementById("lkmReload")).textContent = rl ? t(rl) : "";
+      document.getElementById("lkmMfrToggle").checked = st.MFR_OFF !== "1";
+      // the keeper follows installs and zygote restarts; a load starts it, an update can leave it stopped
+      if (st.STATE === "loaded" && st.KEEP === "stopped") ksuExec("sh " + RKPVB_SH + " keep-start >/dev/null 2>&1");
       // which object a load uses: built in for this KMI, your own (and the kernel it was built for), or none
       var src = st.SRC || "none", srcEl = dyn(document.getElementById("lkmSrc"));
       srcEl.textContent = src === "builtin" ? t(st.KMI_PICK ? "lkm.src.builtinPick" : "lkm.src.builtin", { kmi: st.KMI || "?" })
@@ -4610,17 +4813,32 @@
     var c = document.getElementById("lkmCard");
     if (c && c.scrollIntoView) c.scrollIntoView({ behavior: "smooth", block: "start" });
   });
-  document.getElementById("lkmLoadBtn").addEventListener("click", function () {
-    var b = this; b.disabled = true;
-    withBusyEl(document.getElementById("lkmCard"), function () { return ksuExecBg("sh " + RKPVB_SH + " load"); }).then(function (res) {
-      var out = (res && res.stdout) || "", ok = out.indexOf("RKPVB_STATE=loaded") === 0 || out.indexOf("loaded-insmod") >= 0;
-      showToast(ok ? t("toast.lkmLoaded") : lkmStateLabel((out.match(/^RKPVB_STATE=(.*)$/m) || [])[1] || ""), 0, ok ? "" : "RKP-08");
-      b.disabled = false; loadLkmStatus();
-    });
-  });
-  document.getElementById("lkmUnloadBtn").addEventListener("click", function () {
-    var b = this; b.disabled = true;
-    withBusyEl(document.getElementById("lkmCard"), function () { return ksuExecBg("sh " + RKPVB_SH + " unload"); }).then(function () { showToast(t("toast.lkmUnloaded")); b.disabled = false; loadLkmStatus(); });
+  // One button for the kernel patch: Hot load while the object is out, Hot unload while it is in (status STATE). It does
+  // what it says, a second tap waits for the first, and the state is read again after every action, so the label never
+  // lags behind the kernel. Hot load runs under the boot guard (rkpvb_lkm.sh hotload).
+  var lkmBusy = false;
+  function renderLkmToggle() {
+    if (lkmBusy) return;
+    var b = document.getElementById("lkmToggleBtn"), st = (lkmSt || {}).STATE || "", loaded = st === "loaded";
+    b.textContent = t(loaded ? "lkm.hotUnload" : "lkm.hotLoad");
+    b.classList.toggle("primary", !loaded);
+    b.setAttribute("data-act", loaded ? "unload" : "load");
+    b.disabled = !st;                        // the status is not read yet
+  }
+  document.getElementById("lkmToggleBtn").addEventListener("click", function () {
+    if (lkmBusy) return;
+    var b = this, unload = b.getAttribute("data-act") === "unload";
+    lkmBusy = true; b.disabled = true;
+    b.textContent = t(unload ? "lkm.unloading" : "lkm.loading");
+    var done = function () { lkmBusy = false; loadLkmStatus(); };
+    withBusyEl(document.getElementById("lkmCard"), function () {
+      return ksuExecBg("sh " + RKPVB_SH + (unload ? " unload" : " hotload"));
+    }).then(function (res) {
+      var m = (String((res && res.stdout) || "").match(/^RKPVB_STATE=(.*)$/m) || [])[1] || "";
+      var ok = unload ? m === "unloaded" : (m === "loaded" || m === "loaded-insmod");
+      showToast(ok ? t(unload ? "toast.lkmUnloaded" : "toast.lkmLoaded") : lkmStateLabel(m || (unload ? "still-loaded" : "load-failed")), 0, ok ? "" : "RKP-08");
+      done();
+    }, done);
   });
   // Your own object (docs/custom-lkm.md): dump this kernel's info to Download, install the result from Download.
   function kvOut(out) {
@@ -4834,8 +5052,25 @@
     });
     ps.innerHTML = ph + '<option value="file">' + escapeHtml(t("lkm.make.file")) + "</option>";
     if (keep && (keep === "file" || parts.indexOf(keep) >= 0)) ps.value = keep;
-    document.getElementById("lkmMakeBtn").disabled = !kmis.length;
+    lkmKmiCount = kmis.length;
+    renderMakeLock();
   }
+  // Make from the boot image is not needed while an object is loaded (it works on this kernel): that part greys out
+  // until "Make & load anyway" is ticked. The tick starts off, and goes off again after every make.
+  var lkmKmiCount = 0;
+  function renderMakeLock() {
+    var loaded = (lkmSt || {}).STATE === "loaded", tick = document.getElementById("lkmMakeAnyway"), area = document.getElementById("lkmMakeArea");
+    if (!loaded) tick.checked = false;
+    var locked = loaded && !tick.checked;
+    document.getElementById("lkmMakeAnywayRow").style.display = loaded ? "" : "none";
+    document.getElementById("lkmMakeWarnIn").style.display = loaded ? "" : "none";
+    document.getElementById("lkmMakeWarnOut").style.display = loaded ? "none" : "";
+    area.classList.toggle("lkm-locked", locked);
+    area.setAttribute("aria-disabled", locked ? "true" : "false");
+    document.getElementById("lkmPartSel").disabled = locked;
+    document.getElementById("lkmMakeBtn").disabled = locked || !lkmKmiCount;
+  }
+  document.getElementById("lkmMakeAnyway").addEventListener("change", renderMakeLock);
   document.getElementById("lkmKmiSel").addEventListener("change", function () {
     var v = this.value;
     ksuExec("sh " + RKPVB_SH + " setkmi " + (/^android[0-9]+-[0-9]+\.[0-9]+$/.test(v) ? v : "auto")).then(function (res) {
@@ -4845,6 +5080,7 @@
     });
   });
   document.getElementById("lkmMakeBtn").addEventListener("click", function () {
+    if (document.getElementById("lkmMakeArea").classList.contains("lkm-locked")) return;
     var b = this, from = document.getElementById("lkmPartSel").value;
     if (from === "file") { openFilePicker("img", function (path) { makeFrom(path, b); }); return; }
     if (!/^(init_)?boot(_[ab])?$/.test(from)) { showToast(t("lkm.make.r.bad-source")); return; }
@@ -4856,9 +5092,11 @@
     withBusyEl(document.getElementById("lkmOwnBox"), function () { return ksuExecBg("sh " + RKPVB_SH + " make " + shq(from)); }).then(function (res) {
       var o = kvOut(res.stdout), r = o.MAKE || "read-failed";
       if (b) b.disabled = false;
+      document.getElementById("lkmMakeAnyway").checked = false;
       var name = o.MAKE_FROM || from.split("/").pop();
+      // ok: the state of the made object, now in; kept-old / not-loaded / lost-old: why the made one would not go in
       var msg = t("lkm.make.r." + r, { from: name, kmi: o.MAKE_KMI || "?", rel: o.MAKE_RELEASE || "?", now: lkmSt.RELEASE || "?",
-        state: lkmStateLabel(o.STATE || "") });
+        state: lkmStateLabel(r === "ok" ? o.STATE || "" : o.MAKE_STATE || "load-failed") });
       showToast(msg, r === "ok" && /^loaded/.test(o.STATE || "") ? 0 : 7000, r === "ok" && /^loaded/.test(o.STATE || "") ? "" : "RKP-09");
       if (r === "pick-kmi") { var k = document.getElementById("lkmKmiSel"); if (k.focus) k.focus(); }
       loadLkmStatus();
@@ -4867,9 +5105,17 @@
   document.getElementById("lkmGuideBtn").addEventListener("click", function () {
     openExternalUrl(REPO_URL + "/blob/main/docs/" + (lang === "zh" ? "zh-CN/" : "") + "custom-lkm.md");
   });
+  // Manufacturer through the kernel: the flag file rkpvb_lkm.sh reads (exists = off), applied at once by a sync
+  document.getElementById("lkmMfrToggle").addEventListener("change", function () {
+    var on = this.checked, el = this;
+    el.disabled = true;
+    ksuExec((on ? 'rm -f "' + VB_MFR_OFF_PATH + '"' : 'touch "' + VB_MFR_OFF_PATH + '"') + "; sh " + RKPVB_SH + " sync >/dev/null 2>&1")
+      .then(function () { el.disabled = false; showToast(on ? t("toast.lkmMfrOn") : t("toast.lkmMfrOff")); loadLkmStatus(); });
+  });
+  document.getElementById("modeLkmBtn").addEventListener("click", function () { document.getElementById("vbLkmBtn").click(); });
   document.getElementById("lkmAutoToggle").addEventListener("change", function () {
     var on = this.checked;
-    ksuExec(on ? 'touch "' + VB_AUTO_PATH + '" && rm -f "' + VB_BOOT_PATH + '"' : 'rm -f "' + VB_AUTO_PATH + '"')
+    ksuExec(on ? 'touch "' + VB_AUTO_PATH + '" && rm -f "' + VB_BOOT_PATH + '" "' + VB_GUARD_PATH + '"' : 'rm -f "' + VB_AUTO_PATH + '"')
       .then(function () { showToast(on ? t("toast.lkmAuto") : t("toast.lkmAutoOff")); loadLkmStatus(); });
   });
 
@@ -4892,7 +5138,7 @@
   });
 
   document.getElementById("hotApplyBtn").addEventListener("click", function () {
-    return ksuExec(runScriptCmd("--hot-apply")).then(function (res) {
+    return ksuExec(runScriptCmd("--hot-apply") + "; _rc=$?; sh " + RKPVB_SH + " sync >/dev/null 2>&1; exit $_rc").then(function (res) {
       var msg = (res.stdout || res.stderr || "").trim();
       showToast(msg || (res.errno === 0 ? t("toast.hotApplied") : t("toast.hotFailed")), 0, res.errno === 0 ? "" : "SET-05");
       loadStatus();
@@ -4907,7 +5153,7 @@
   // StrongBox: a phone that has it gets a red notice. This module only matches manufacturer props; it does not fix
   // StrongBox attestation. The Home card stays until "I understand." is ticked and Dismiss is pressed (remembered in a
   // file); the Settings card is always shown.
-  var SB_ACK_FILE = "/data/adb/rkp_mfr_auto.strongbox_ack";
+  var SB_ACK_FILE = RKP_STATE + "/strongbox_ack";
   function loadStrongbox() {
     var cmd = 'sb=0; case "$(pm has-feature android.hardware.strongbox_keystore 2>/dev/null || cmd package has-feature android.hardware.strongbox_keystore 2>/dev/null)" in *true*) sb=1;; esac; ' +
       '[ "$sb" = 0 ] && ls /vendor/etc/permissions /system/etc/permissions /odm/etc/permissions 2>/dev/null | grep -qi strongbox && sb=1; ' +
@@ -4932,7 +5178,7 @@
   // App-list changes (toggling an app, or switching Blacklist/Whitelist) re-route attestation and can disrupt the
   // keystore for banking, RCS and attestation-checker apps. The Apps tab shows a red warning until "I understand."
   // is ticked and Dismiss is pressed; the choice is remembered in a file so it stays dismissed (issue #25 context).
-  var APPLIST_WARN_FILE = "/data/adb/rkp_mfr_auto.applist_warn_ack";
+  var APPLIST_WARN_FILE = RKP_STATE + "/applist_warn_ack";
   function loadAppsWarn() {
     return ksuExec('ack=0; [ -f "' + APPLIST_WARN_FILE + '" ] && ack=1; echo "ACK=$ack"').then(function (res) {
       var acked = /ACK=1/.test(res.stdout);
@@ -4952,7 +5198,7 @@
 
   // One time after the update that made Blacklist the default: the installer switched a whitelist user over and left
   // this file (it holds how many apps the old whitelist had). Shown on Home until "Got it".
-  var MODE_NOTICE_FILE = "/data/adb/rkp_mfr_auto.mode_notice";
+  var MODE_NOTICE_FILE = RKP_STATE + "/mode_notice";
   function loadModeNotice() {
     return ksuExec('cat "' + MODE_NOTICE_FILE + '" 2>/dev/null').then(function (res) {
       var raw = String(res.stdout || "").trim();

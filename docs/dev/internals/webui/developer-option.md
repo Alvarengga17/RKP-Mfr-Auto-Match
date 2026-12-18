@@ -14,7 +14,7 @@ All by taps on the status banner on **Home**, less than 2 seconds apart:
 
 A toast confirms each step, and the Diagnostics tab says at its top until when the option stays on.
 
-It is kept in `/data/adb/rkp_mfr_auto.dev` (root only), one line: `until=<epoch seconds>` or `until=forever`.
+It is kept in `/data/adb/rkp_mfr_auto/state/dev` (root only), one line: `until=<epoch seconds>` or `until=forever`.
 `post-fs-data.sh --status` reports it as `DEV_OPTION=1` with `DEV_UNTIL=`, and removes the file once the 7 days are
 over or when the line is not one of those two forms. Uninstalling the module removes the file. Turning on the debug log
 does not turn the option on.
@@ -22,7 +22,7 @@ does not turn the option on.
 ## What it shows
 
 **Settings > Debug Logging: the log tools.** The log viewer, **Export Log** (a root-only copy at
-`/data/adb/rkp_mfr_auto_export/`), **Refresh**, **Copy**, **Clear** and **Save log to Download**. Save stays greyed out
+`/data/adb/rkp_mfr_auto/export/`), **Refresh**, **Copy**, **Clear** and **Save log to Download**. Save stays greyed out
 until the debug log is on; no reboot is needed. It writes `Download/rkp-mfr-auto-log-<date>-<time>.txt` with: timings of
 opening the WebUI and of each check, the full diagnostic log, the last boot log, the updater output, the downloaders,
 and what the phone still has from before the debug log was on (filtered logcat since boot, processes). Never keybox
