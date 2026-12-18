@@ -7,7 +7,8 @@ checked yet, and how to work here. Keep it current at each milestone.
 
 Najip: "Folder of rkp mfr auto match is a mess. Fix it." The module keeps about 50 loose files
 (`/data/adb/rkp_mfr_auto.*`) and 5 folders (`rkp_mfr_auto_backup`, `_bg`, `_export`, `_lkm`, `_tmp`)
-directly in /data/adb. Plan:
+directly in /data/adb. Why, file by file, and the world-writable files at boot:
+[handoff-stray.md](handoff-stray.md). Plan:
 1. One folder, `/data/adb/rkp_mfr_auto/` (0700), with subfolders (state/, lkm/, backup/, bg/,
    export/, tmp/, logs/); one path constant per file in a shared shell include and in the WebUI, no
    hard-coded paths left (`grep -rn '/data/adb/rkp_mfr_auto' module`).
