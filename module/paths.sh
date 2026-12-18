@@ -29,6 +29,7 @@ RKP_TMP="$RKP_HOME/tmp"
 rkp_dirs() {
   mkdir -p "$RKP_STATE" "$RKP_LOGS" "$RKP_LKM" "$RKP_BACKUP" "$RKP_BG" "$RKP_EXPORT" "$RKP_TMP" 2>/dev/null
   chmod 0700 "$RKP_HOME" "$RKP_STATE" "$RKP_LOGS" "$RKP_LKM" "$RKP_BACKUP" "$RKP_BG" "$RKP_EXPORT" "$RKP_TMP" 2>/dev/null
+  return 0   # a folder that cannot be made shows up where it is used; loading this file must not fail over it
 }
 
 # The new place of an old top-level name: the part after "rkp_mfr_auto." for files, after "rkp_mfr_auto_" for folders.
