@@ -13,7 +13,8 @@
 #                             of that kind (all: every file); LIST=ok at the end
 #   save <dir> <sort>         remembers the folder and the sorting for next time
 ADB="${RKPVB_TEST_ADB:-/data/adb}"
-STATE="$ADB/rkp_mfr_auto.picker"
+RKP_ADB="$ADB"; . "$(dirname "$0")/paths.sh" || exit 1   # where the module keeps its files: one folder, see paths.sh
+STATE="$RKP_STATE/picker"
 FMT='E|%F|%s|%Y|%n'
 
 # the shared storage as a real path: /sdcard first, else where it really lives

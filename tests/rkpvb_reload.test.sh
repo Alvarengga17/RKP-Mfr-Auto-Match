@@ -11,9 +11,9 @@ has()   { if printf '%s' "$2" | grep -q -- "$3"; then echo "ok   $1"; else echo 
 ADB="$T/adb"; P="$T/params"; M="$T/mod"; mkdir -p "$ADB" "$P" "$M/lkm/ko"
 # the parameters a loaded object has
 : > "$P/apps"; : > "$P/mfr"
-cp module/rkpvb_lkm.sh "$M/"
+cp module/rkpvb_lkm.sh module/paths.sh "$M/"
 echo "object v1" > "$M/lkm/ko/android14-6.1.ko"
-echo Xiaomi > "$ADB/rkp_mfr_auto.real_mfr"; echo Xiaomi > "$ADB/rkp_mfr_auto.mfr"
+echo Xiaomi > "$ADB/rkp_mfr_auto/state/real_mfr"; echo Xiaomi > "$ADB/rkp_mfr_auto/state/mfr"
 echo "boot-1" > "$T/bootid"
 : > "$T/mods"
 # the stand-in: insmod <ko> <args> puts it in (unless its path matches $T/fail), rmmod takes it out; both log
@@ -23,7 +23,7 @@ case "\$1" in
   insmod) echo "insmod \$2" >> "$T/log"
           if [ -f "$T/fail" ] && printf '%s' "\$2" | grep -q "\$(cat "$T/fail")"; then exit 1; fi
           echo "rkpvb 1 0 - Live" > "$T/mods"; echo "\$2" > "$T/in" ;;
-  rmmod)  echo "rmmod kmap=\$([ -f "$ADB/rkp_mfr_auto.mfr_kmap" ] && echo yes || echo no)" >> "$T/log"; : > "$T/mods"; rm -f "$T/in" ;;
+  rmmod)  echo "rmmod kmap=\$([ -f "$ADB/rkp_mfr_auto/state/mfr_kmap" ] && echo yes || echo no)" >> "$T/log"; : > "$T/mods"; rm -f "$T/in" ;;
 esac
 S
 chmod 755 "$T/ins"
@@ -31,14 +31,14 @@ lkm() { env RKPVB_TEST=1 RKPVB_TEST_INSMOD="$T/ins" RKPVB_TEST_ADB="$ADB" RKPVB_
   RKPVB_TEST_RELEASE=6.1.176-android14-4-g58865985 RKPVB_TEST_UID="${DU-10104}" RKPVB_TEST_VA=0x7b63950914 RKPVB_TEST_ZYGOTE=1654 \
   RKPVB_TEST_BOOTID="$T/bootid" RKPVB_GUARD_SECS=0 RKPVB_LIVE_WAIT=1 RKPVB_TEST_PKGLIST="$T/pl" sh "$M/rkpvb_lkm.sh" "$@"; }
 : > "$T/pl"
-G="$ADB/rkp_mfr_auto.vb_lkm_guard"
+G="$ADB/rkp_mfr_auto/state/vb_lkm_guard"
 ins() { [ -f "$T/log" ] && grep -c '^insmod' "$T/log" || echo 0; }
 
 # ---- Hot load: in, recorded, a copy kept, the guard gone once it worked
 has "hotload: loaded" "$(lkm hotload)" "RKPVB_STATE=loaded"
 check "the object that went in" "$(cat "$T/in")" "$M/lkm/ko/android14-6.1.ko"
-check "recorded with its checksum" "$(cut -d' ' -f2 "$ADB/rkp_mfr_auto.vb_lkm_loaded")" "$M/lkm/ko/android14-6.1.ko"
-check "a copy kept for a reload to fall back on" "$(cat "$ADB/rkp_mfr_auto_lkm/loaded.ko")" "object v1"
+check "recorded with its checksum" "$(cut -d' ' -f2 "$ADB/rkp_mfr_auto/state/vb_lkm_loaded")" "$M/lkm/ko/android14-6.1.ko"
+check "a copy kept for a reload to fall back on" "$(cat "$ADB/rkp_mfr_auto/lkm/loaded.ko")" "object v1"
 sleep 1
 [ ! -f "$G" ] && echo "ok   hotload: the guard goes once it worked" || { echo "FAIL hotload left the guard"; fail=1; }
 echo "android14" > "$T/fail"; : > "$T/mods"
@@ -57,12 +57,12 @@ echo "boot-1" > "$T/bootid"
 
 # ---- reload, the update changed the object: the new one goes in, Zygisk holds the manufacturer meanwhile
 echo "object v2" > "$M/lkm/ko/android14-6.1.ko"
-printf 'zp=1654\n10104 2\n' > "$ADB/rkp_mfr_auto.mfr_kmap"
+printf 'zp=1654\n10104 2\n' > "$ADB/rkp_mfr_auto/state/mfr_kmap"
 rm -f "$T/log"
 has "reload: a changed object goes in" "$(lkm reload)" "RKPVB_RELOAD=reloaded"
 check "reload: one insmod, of the new object" "$(grep '^insmod' "$T/log")" "insmod $M/lkm/ko/android14-6.1.ko"
 check "reload: the coverage file was gone before the old object went out" "$(grep '^rmmod' "$T/log")" "rmmod kmap=no"
-check "reload: the copy is the new one now" "$(cat "$ADB/rkp_mfr_auto_lkm/loaded.ko")" "object v2"
+check "reload: the copy is the new one now" "$(cat "$ADB/rkp_mfr_auto/lkm/loaded.ko")" "object v2"
 sleep 1
 [ ! -f "$G" ] && echo "ok   reload: the guard goes once it worked" || { echo "FAIL reload left the guard"; fail=1; }
 
@@ -71,8 +71,8 @@ echo "object v3" > "$M/lkm/ko/android14-6.1.ko"
 echo "lkm/ko/android14-6.1.ko" > "$T/fail"
 rm -f "$T/log"
 has "reload: the new one fails: the old one stays" "$(lkm reload)" "RKPVB_RELOAD=kept-old"
-check "reload: the copy went back in" "$(cat "$T/in")" "$ADB/rkp_mfr_auto_lkm/loaded.ko"
-check "reload: and it is still the old object" "$(cat "$ADB/rkp_mfr_auto_lkm/loaded.ko")" "object v2"
+check "reload: the copy went back in" "$(cat "$T/in")" "$ADB/rkp_mfr_auto/lkm/loaded.ko"
+check "reload: and it is still the old object" "$(cat "$ADB/rkp_mfr_auto/lkm/loaded.ko")" "object v2"
 check "status: kept-old" "$(lkm status | sed -n 's/^RKPVB_RELOAD=//p')" "kept-old"
 
 # ---- neither loads: off, said so, no guard left
@@ -93,11 +93,11 @@ has "reload-after: live: the live script reloads" "$(lkm reload-after "$T/staged
 
 # ---- unload forgets what was in
 has "unload" "$(lkm unload)" "RKPVB_STATE=unloaded"
-[ ! -f "$ADB/rkp_mfr_auto.vb_lkm_loaded" ] && [ ! -f "$ADB/rkp_mfr_auto_lkm/loaded.ko" ] && echo "ok   unload drops the record and the copy" \
+[ ! -f "$ADB/rkp_mfr_auto/state/vb_lkm_loaded" ] && [ ! -f "$ADB/rkp_mfr_auto/lkm/loaded.ko" ] && echo "ok   unload drops the record and the copy" \
   || { echo "FAIL unload must drop the record and the copy"; fail=1; }
 
 # ---- probe: an install without Zygisk asks whether the object runs here (customize.sh)
-A="$ADB/rkp_mfr_auto.vb_lkm_auto"; rm -f "$A"; : > "$T/mods"
+A="$ADB/rkp_mfr_auto/state/vb_lkm_auto"; rm -f "$A"; : > "$T/mods"
 has "a plain load with nothing to patch still refuses" "$(DU= lkm load)" "RKPVB_STATE=no-duck"
 o=$(DU= lkm probe)
 has "probe: loads even with nothing to patch yet" "$o" "RKPVB_PROBE=ok"
@@ -118,7 +118,7 @@ grep -q 'reload-after "\$MODPATH" "\$LIVE_DIR"' module/customize.sh && echo "ok 
 awk '/reload-after/ { r = NR } /Hot-install complete/ { h = NR } /grep -q .\^rkpvb . \/proc\/modules/ { g = NR } END { exit !(g && r > g && h > r) }' module/customize.sh \
   && echo "ok   installer: only when rkpvb is loaded, before the hot install ends" || { echo "FAIL customize.sh order"; fail=1; }
 for f in vb_lkm_loaded vb_lkm_reload; do
-  grep -q "rkp_mfr_auto.$f" module/uninstall.sh && echo "ok   uninstall removes $f" || { echo "FAIL uninstall.sh must remove $f"; fail=1; }
+  grep -q 'rkp_remove_all' module/uninstall.sh && echo "ok   uninstall removes $f" || { echo "FAIL uninstall.sh must remove $f"; fail=1; }
 done
 
 [ $fail = 0 ] && echo "PASS rkpvb_reload" || { echo "SOME FAILED"; exit 1; }

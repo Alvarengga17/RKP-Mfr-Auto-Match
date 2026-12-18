@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs without Zygisk (LKM mode): customize.sh allows them when the kernel object loads (rkpvb_lkm.sh probe) and
-# leaves /data/adb/rkp_mfr_auto.lkm_only; post-fs-data.sh then runs with the kernel patch as its engine. A made-up phone
+# leaves /data/adb/rkp_mfr_auto/state/lkm_only; post-fs-data.sh then runs with the kernel patch as its engine. A made-up phone
 # under a temp folder, as in tests/stock_global.test.sh: post-fs-data.sh copied in with its /data paths pointed there,
 # getprop / resetprop stand-ins that keep the props in files.
 # What has to hold: with no Zygisk to give apps the phone's own manufacturer back, ro.product.manufacturer is never
@@ -12,20 +12,21 @@ fail=0
 chk() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
-CONF="$T/data/adb/rkp_mfr_auto.conf"
+CONF="$T/data/adb/rkp_mfr_auto/state/conf"
 MOD="$T/data/adb/modules/rkp_mfr_auto"
 S="$MOD/post-fs-data.sh"
 CALLS="$T/calls.log"
 
 phone() {  # phone [zygisk]: Xiaomi phone, Oh My Keymint with an RKP keybox whose map[3] is Google; Zygisk Next if asked
   rm -rf "$T/data" "$T/props" "$T/bin" "$CALLS"
-  mkdir -p "$T/data/adb/modules/oh_my_keymint" "$MOD" "$T/data/adb/ksu/bin" "$T/data/misc/keystore/omk" "$T/props" "$T/bin"
+  mkdir -p "$T/data/adb/modules/oh_my_keymint" "$MOD" "$T/data/adb/rkp_mfr_auto/state" "$T/data/adb/rkp_mfr_auto/logs" "$T/data/adb/ksu/bin" "$T/data/misc/keystore/omk" "$T/props" "$T/bin"
   if [ "$1" = zygisk ]; then
     mkdir -p "$T/data/adb/modules/zygisksu"; printf 'id=zygisksu\nname=Zygisk Next\nversion=v1\n' > "$T/data/adb/modules/zygisksu/module.prop"
   fi
   printf 'id=oh_my_keymint\nname=Oh My Keymint\nversion=v1\n' > "$T/data/adb/modules/oh_my_keymint/module.prop"
   printf 'id=rkp_mfr_auto\nname=RKP-Mfr-Auto-Match\nversion=v1\ndescription=x\n' > "$MOD/module.prop"
   sed -e "s#/data/#$T/data/#g" -e "s#/dev/\\.rkp#$T/dev/.rkp#g" module/post-fs-data.sh > "$S"
+  sed -e "s#/data/#$T/data/#g" module/paths.sh > "${S%/*}/paths.sh"
   b64=$( { head -c 200 /dev/zero | tr '\0' 'A'
            printf '\006\012\053\006\001\004\001\326\171\002\001\036\004\014\242\001\141\170\003\146Google'
            head -c 300 /dev/zero | tr '\0' 'B'; } | base64 | tr -d '\n')
@@ -55,7 +56,7 @@ run() { PATH="$T/bin:$PATH" sh "$S" "$@" 2>/dev/null; }
 prop() { cat "$T/props/$1" 2>/dev/null; }
 wrote() { grep -q "^resetprop -n $1 " "$CALLS" 2>/dev/null; }
 desc() { sed -n 's/^description=//p' "$MOD/module.prop"; }
-FLAG="$T/data/adb/rkp_mfr_auto.lkm_only"; MARK="$T/data/adb/rkp_mfr_auto.lkm_mode"
+FLAG="$T/data/adb/rkp_mfr_auto/state/lkm_only"; MARK="$T/data/adb/rkp_mfr_auto/state/lkm_mode"
 
 # --- no Zygisk, no LKM mode: as before, nothing applied
 phone
@@ -71,8 +72,8 @@ run
 chk "LKM mode: ro.product.manufacturer is never written" '! wrote ro.product.manufacturer && [ "$(prop ro.product.manufacturer)" = Xiaomi ]'
 chk "LKM mode: manufacturer_for_attestation is set" '[ "$(prop ro.product.manufacturer_for_attestation)" = Google ]'
 chk "LKM mode: no Android 17 override (it needs the Zygisk part)" '! wrote ro.appcompat_override.ro.product.manufacturer && ! wrote ro.appcompat_override.ro.product.manufacturer_for_attestation'
-chk "LKM mode: the keybox's manufacturer is saved for the kernel path" '[ "$(cat "$T/data/adb/rkp_mfr_auto.mfr")" = Google ]'
-chk "LKM mode: so is the phone's own" '[ "$(cat "$T/data/adb/rkp_mfr_auto.real_mfr")" = Xiaomi ]'
+chk "LKM mode: the keybox's manufacturer is saved for the kernel path" '[ "$(cat "$T/data/adb/rkp_mfr_auto/state/mfr")" = Google ]'
+chk "LKM mode: so is the phone's own" '[ "$(cat "$T/data/adb/rkp_mfr_auto/state/real_mfr")" = Xiaomi ]'
 chk "LKM mode: the settings say stock (the kernel path reads it)" 'grep -qx "STOCK_GLOBAL_MFR=1" "$CONF"'
 chk "LKM mode: marked for this boot" '[ -f "$MARK" ]'
 chk "LKM mode: the card names LKM" 'case "$(desc)" in *"Active — LKM | RKP: Google"*) true ;; *) false ;; esac'
@@ -97,7 +98,7 @@ chk "installer: probes the kernel patch when there is no Zygisk" 'grep -q "rkpvb
 chk "installer: aborts when the probe fails" 'awk "/RKPVB_PROBE=ok/ { p = NR } /abort \"! This module needs Zygisk/ { a = NR } END { exit !(p && a > p) }" module/customize.sh'
 chk "installer: a Zygisk install clears the flag" 'grep -B2 -A2 "Zygisk is here" module/customize.sh | grep -q "rm -f \"\$LKM_ONLY_FILE\""'
 for f in lkm_only lkm_mode; do
-  chk "uninstall removes $f" 'grep -q "rkp_mfr_auto.$f" module/uninstall.sh'
+  chk "uninstall removes $f" 'grep -q 'rkp_remove_all' module/uninstall.sh'
 done
 
 [ "$fail" = 0 ] && echo "PASS lkm_only" || { echo "SOME FAILED"; exit 1; }

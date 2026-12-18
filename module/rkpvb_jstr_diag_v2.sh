@@ -16,6 +16,7 @@
 # The result goes to /sdcard/Download/rkpvb_jstr_diag_v2.txt (also printed here).
 MODE=${1:-report}; PKG=$2; NEW=$3
 MODDIR="${0%/*}"; [ -f "$MODDIR/module.prop" ] || MODDIR=/data/adb/modules/rkp_mfr_auto
+. "$MODDIR/paths.sh" || exit 1   # where the module keeps its files: one folder, see paths.sh
 H="$MODDIR/lkm/helper/arm64-v8a/rkpvb_jstr"
 OUT=${JSTR_DIAG_OUT:-/sdcard/Download/rkpvb_jstr_diag_v2.txt}
 [ -d "${OUT%/*}" ] || OUT=/storage/emulated/0/Download/rkpvb_jstr_diag_v2.txt
@@ -32,10 +33,10 @@ log "module=$(sed -n 's/^version=//p' "$MODDIR/module.prop" 2>/dev/null)"
 log "android=$(getprop ro.build.version.release) sdk=$(getprop ro.build.version.sdk) kernel=$(uname -r) page=$(getconf PAGESIZE 2>/dev/null)"
 log "gc: uffd=$(getprop ro.dalvik.vm.enable_uffd_gc) uffd2=$(getprop persist.device_config.runtime_native_boot.enable_uffd_gc_2) heapsize=$(getprop dalvik.vm.heapsize)"
 MFR=$(getprop ro.product.manufacturer)
-REAL=$(head -n 1 /data/adb/rkp_mfr_auto.real_mfr 2>/dev/null)
-KB=$(head -n 1 /data/adb/rkp_mfr_auto.mfr 2>/dev/null)
+REAL=$(head -n 1 $RKP_STATE/real_mfr 2>/dev/null)
+KB=$(head -n 1 $RKP_STATE/mfr 2>/dev/null)
 log "props: manufacturer=$MFR attestation=$(getprop ro.product.manufacturer_for_attestation) vendor=$(getprop ro.product.vendor.manufacturer)"
-log "module: real=$REAL keybox=$KB stock_global=$(grep -c '^STOCK_GLOBAL_MFR=1' /data/adb/rkp_mfr_auto.conf 2>/dev/null)"
+log "module: real=$REAL keybox=$KB stock_global=$(grep -c '^STOCK_GLOBAL_MFR=1' $RKP_STATE/conf 2>/dev/null)"
 
 Z=$(pidof zygote64 2>/dev/null); [ -n "$Z" ] || Z=$(pidof zygote 2>/dev/null); Z=${Z%% *}
 [ -n "$Z" ] || { log "zygote64 not found"; exit 1; }

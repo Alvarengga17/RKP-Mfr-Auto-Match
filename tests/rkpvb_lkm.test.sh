@@ -55,23 +55,23 @@ else
 fi
 
 # --- load at boot: result file, retries, bootloop guard ------------------------
-A="$T/adb"; mkdir -p "$A"
-touch "$A/rkp_mfr_auto.vb_lkm_auto"
+A="$T/adb"; mkdir -p "$A/rkp_mfr_auto/state"
+touch "$A/rkp_mfr_auto/state/vb_lkm_auto"
 out=$(RKPVB_TEST_ADB="$A" RKPVB_TEST_PKGDIR="$T/absent" RKPVB_BOOT_TRIES=2 RKPVB_RETRY_SECS=0 sh "$SH" boot 2>&1)
 check "boot without Duck gives up after its retries" "$out" "RKPVB_STATE=no-duck"
-check "boot records its result" "$(cat "$A/rkp_mfr_auto.vb_lkm_boot")" "no-duck"
-[ ! -f "$A/rkp_mfr_auto.vb_lkm_guard" ] && echo "ok   no guard left after a load that never ran" || { echo "FAIL guard left behind"; fail=1; }
+check "boot records its result" "$(cat "$A/rkp_mfr_auto/state/vb_lkm_boot")" "no-duck"
+[ ! -f "$A/rkp_mfr_auto/state/vb_lkm_guard" ] && echo "ok   no guard left after a load that never ran" || { echo "FAIL guard left behind"; fail=1; }
 out=$(RKPVB_TEST_ADB="$A" RKPVB_TEST_PKGDIR="$T/absent" sh "$SH" status 2>&1)
 has "status reports load at boot on" "$out" "RKPVB_AUTO=1"
 has "status reports the last boot result" "$out" "RKPVB_BOOT=no-duck"
 out=$(RKPVB_TEST=1 RKPVB_TEST_ADB="$A" sh "$SH" boot 2>&1)
 check "boot in test mode is final at once" "$out" "RKPVB_STATE=test-skip"
-touch "$A/rkp_mfr_auto.vb_lkm_guard"
+touch "$A/rkp_mfr_auto/state/vb_lkm_guard"
 out=$(RKPVB_TEST=1 RKPVB_TEST_ADB="$A" sh "$SH" boot 2>&1)
 check "guard from a boot that died while loading -> skip" "$out" "RKPVB_STATE=boot-guard"
-check "the guard turns load at boot off" "$([ -f "$A/rkp_mfr_auto.vb_lkm_auto" ] && echo on || echo off)" "off"
-check "the guard is cleared for the next boot" "$([ -f "$A/rkp_mfr_auto.vb_lkm_guard" ] && echo left || echo gone)" "gone"
-check "the guard's reason is kept for the WebUI" "$(cat "$A/rkp_mfr_auto.vb_lkm_boot")" "boot-guard"
+check "the guard turns load at boot off" "$([ -f "$A/rkp_mfr_auto/state/vb_lkm_auto" ] && echo on || echo off)" "off"
+check "the guard is cleared for the next boot" "$([ -f "$A/rkp_mfr_auto/state/vb_lkm_guard" ] && echo left || echo gone)" "gone"
+check "the guard's reason is kept for the WebUI" "$(cat "$A/rkp_mfr_auto/state/vb_lkm_boot")" "boot-guard"
 has "status after the guard: load at boot off" "$(RKPVB_TEST=1 RKPVB_TEST_ADB="$A" sh "$SH" status 2>&1)" "RKPVB_AUTO=0"
 if grep -q 'rkpvb_lkm.sh" boot .*&' module/service.sh; then
   echo "ok   service.sh runs the boot mode in the background"
@@ -79,7 +79,7 @@ else
   echo "FAIL service.sh must run rkpvb_lkm.sh boot in the background"; fail=1
 fi
 for f in vb_lkm_auto vb_lkm_boot vb_lkm_guard vb_apps; do
-  grep -q "/data/adb/rkp_mfr_auto.$f" module/uninstall.sh && echo "ok   uninstall removes $f" || { echo "FAIL uninstall must remove $f"; fail=1; }
+  grep -q 'rkp_remove_all' module/uninstall.sh && echo "ok   uninstall removes $f" || { echo "FAIL uninstall must remove $f"; fail=1; }
 done
 
 # --- loaded: status reports how many rewrites Duck got (the WebUI's "orange -> green for Duck") ----------------------
@@ -104,30 +104,30 @@ has "status off when not loaded" "$(RKPVB_TEST_PKGDIR="$T/duck" sh "$SH" status 
 # --- picked apps: the list file -> the object's apps parameter, and live sync ----------------------------------------
 # Duck is never in the parameter (duck_uid covers it); a picked app that is not installed, a line that is not a plain
 # package name and a look-alike of a picked one are left out; the uid comes from packages.list.
-A2="$T/adb2"; mkdir -p "$A2"
+A2="$T/adb2"; mkdir -p "$A2/rkp_mfr_auto/state"
 printf '%s\n' "$PKG 10345 0 /data/user/0/$PKG default 3003" "com.bank.app 10400 0 /data/user/0/com.bank.app default 3003" \
   "com.bank.app.fake 10401 0 /data/user/0/x default 3003" "org.other 10500 0 /data/user/0/org.other default 3003" > "$T/pk2.list"
-printf '%s\n' "$PKG" "com.bank.app" "com.bank.app;rm -rf /" "not.installed.app" "org.other" "" > "$A2/rkp_mfr_auto.vb_apps"
+printf '%s\n' "$PKG" "com.bank.app" "com.bank.app;rm -rf /" "not.installed.app" "org.other" "" > "$A2/rkp_mfr_auto/state/vb_apps"
 out=$(RKPVB_TEST_ADB="$A2" RKPVB_TEST_PKGLIST="$T/pk2.list" RKPVB_TEST_PKGDIR="$T/absent" sh "$SH" status 2>&1)
 has "status counts the picked apps that are installed" "$out" "RKPVB_APPS=2"
 out=$(RKPVB_TEST_ADB="$A2" RKPVB_TEST_PKGLIST="$T/pk2.list" RKPVB_TEST_PKGDIR="$T/absent" sh "$SH" load 2>&1)
 check "Duck missing but apps picked: past no-duck (no KMI on this host)" "$out" "RKPVB_STATE=no-kmi"
-: > "$A2/rkp_mfr_auto.vb_apps"
+: > "$A2/rkp_mfr_auto/state/vb_apps"
 out=$(RKPVB_TEST_ADB="$A2" RKPVB_TEST_PKGLIST="$T/other.list" RKPVB_TEST_PKGDIR="$T/absent" sh "$SH" load 2>&1)
 check "no Duck and no picked app -> no-duck" "$out" "RKPVB_STATE=no-duck"
 # sync: not loaded -> nothing to do; loaded -> the list goes to the object's apps parameter
-printf '%s\n' "$PKG" "com.bank.app" "org.other" > "$A2/rkp_mfr_auto.vb_apps"
+printf '%s\n' "$PKG" "com.bank.app" "org.other" > "$A2/rkp_mfr_auto/state/vb_apps"
 check "sync while not loaded" "$(RKPVB_TEST_ADB="$A2" RKPVB_TEST_PKGLIST="$T/pk2.list" RKPVB_TEST_PROC_MODULES="$T/none" sh "$SH" sync 2>&1)" "RKPVB_SYNC=off"
 mkdir -p "$T/p2"; : > "$T/p2/apps"
 out=$(RKPVB_TEST_ADB="$A2" RKPVB_TEST_PKGLIST="$T/pk2.list" RKPVB_TEST_PROC_MODULES="$T/modules" RKPVB_TEST_PARAMS="$T/p2" sh "$SH" sync 2>&1)
 check "sync while loaded" "$(printf '%s\n' "$out" | head -n 1)" "RKPVB_SYNC=ok"
 check "sync writes uid:package pairs, Duck left out" "$(cat "$T/p2/apps")" "10400:com.bank.app,10500:org.other"
-: > "$A2/rkp_mfr_auto.vb_apps"
+: > "$A2/rkp_mfr_auto/state/vb_apps"
 RKPVB_TEST_ADB="$A2" RKPVB_TEST_PKGLIST="$T/pk2.list" RKPVB_TEST_PROC_MODULES="$T/modules" RKPVB_TEST_PARAMS="$T/p2" sh "$SH" sync >/dev/null 2>&1
 check "an emptied list reaches the object too" "$(cat "$T/p2/apps")" ""
-grep -q 'rkp_mfr_auto.vb_apps' module/backup.sh && echo "ok   the picked apps are backed up" || { echo "FAIL backup.sh must keep the vb_apps list"; fail=1; }
+grep -q 'RKP_STATE/vb_apps' module/backup.sh && echo "ok   the picked apps are backed up" || { echo "FAIL backup.sh must keep the vb_apps list"; fail=1; }
 # the per-app switch in Settings turned off: Duck only, the picks are kept for when it is turned on again
-printf '%s\n' "com.bank.app" "org.other" > "$A2/rkp_mfr_auto.vb_apps"; : > "$A2/rkp_mfr_auto.vb_apps_off"
+printf '%s\n' "com.bank.app" "org.other" > "$A2/rkp_mfr_auto/state/vb_apps"; : > "$A2/rkp_mfr_auto/state/vb_apps_off"
 out=$(RKPVB_TEST_ADB="$A2" RKPVB_TEST_PKGLIST="$T/pk2.list" RKPVB_TEST_PKGDIR="$T/absent" sh "$SH" status 2>&1)
 has "switched off: status says so" "$out" "RKPVB_APPS_OFF=1"
 has "switched off: no picked app counts" "$out" "RKPVB_APPS=0"
@@ -137,13 +137,13 @@ check "switched off, no Duck: the picks do not count -> no-duck" "$out" "RKPVB_S
 echo "10400:com.bank.app" > "$T/p2/apps"
 RKPVB_TEST_ADB="$A2" RKPVB_TEST_PKGLIST="$T/pk2.list" RKPVB_TEST_PROC_MODULES="$T/modules" RKPVB_TEST_PARAMS="$T/p2" sh "$SH" sync >/dev/null 2>&1
 check "switched off: sync empties the object's list" "$(cat "$T/p2/apps")" ""
-check "switched off: the picks stay in the file" "$(tr '\n' ' ' < "$A2/rkp_mfr_auto.vb_apps")" "com.bank.app org.other "
-rm -f "$A2/rkp_mfr_auto.vb_apps_off"
+check "switched off: the picks stay in the file" "$(tr '\n' ' ' < "$A2/rkp_mfr_auto/state/vb_apps")" "com.bank.app org.other "
+rm -f "$A2/rkp_mfr_auto/state/vb_apps_off"
 RKPVB_TEST_ADB="$A2" RKPVB_TEST_PKGLIST="$T/pk2.list" RKPVB_TEST_PROC_MODULES="$T/modules" RKPVB_TEST_PARAMS="$T/p2" sh "$SH" sync >/dev/null 2>&1
 check "switched on again: sync hands the picks back" "$(cat "$T/p2/apps")" "10400:com.bank.app,10500:org.other"
 has "switched on: status says so" "$(RKPVB_TEST_ADB="$A2" RKPVB_TEST_PKGLIST="$T/pk2.list" RKPVB_TEST_PKGDIR="$T/absent" sh "$SH" status 2>&1)" "RKPVB_APPS_OFF=0"
-: > "$A2/rkp_mfr_auto.vb_apps"
-grep -q 'rkp_mfr_auto.vb_apps_off' module/uninstall.sh && echo "ok   uninstall removes the switch flag" || { echo "FAIL uninstall.sh must remove vb_apps_off"; fail=1; }
+: > "$A2/rkp_mfr_auto/state/vb_apps"
+grep -q 'rkp_remove_all' module/uninstall.sh && echo "ok   uninstall removes the switch flag" || { echo "FAIL uninstall.sh must remove vb_apps_off"; fail=1; }
 
 # --- who gets the patch ------------------------------------------------------
 # 1. the loader hardcodes Duck and takes no package argument: picked apps only come from the list file

@@ -1199,7 +1199,7 @@
           <div>
             <div class="setting-title" data-i18n="settings.debug.title">Enable debug log</div>
             <div class="setting-desc" data-i18n="settings.debug.desc">
-              Logs the detected keystore module, Zygisk backend, keybox/prop state, package listing diagnostics, and per-app Zygisk actions to /data/adb/rkp_mfr_auto.log. Off by default.
+              Logs the detected keystore module, Zygisk backend, keybox/prop state, package listing diagnostics, and per-app Zygisk actions to /data/adb/rkp_mfr_auto/logs/log. Off by default.
             </div>
           </div>
           <label class="switch">
@@ -1414,35 +1414,40 @@
   window.addEventListener("error", function (e) { noteErr((e && e.message) + " @" + (e && e.filename ? String(e.filename).split("/").pop() : "") + ":" + (e && e.lineno)); });
   window.addEventListener("unhandledrejection", function (e) { noteErr("promise: " + String((e && e.reason && (e.reason.message || e.reason)) || "?")); });
 
+  // The module keeps its files in one folder (module/paths.sh: keep these in step): settings and state in state/,
+  // the debug log and the updater's output in logs/, and the bg/ and tmp/ work folders.
+  var RKP_HOME = "/data/adb/rkp_mfr_auto";
+  var RKP_STATE = RKP_HOME + "/state";
+  var RKP_LOGS = RKP_HOME + "/logs";
   var SCRIPT_PATH = "/data/adb/modules/rkp_mfr_auto/post-fs-data.sh";
   var RKPVB_SH = "/data/adb/modules/rkp_mfr_auto/rkpvb_lkm.sh";
-  var VB_MFR_OFF_PATH = "/data/adb/rkp_mfr_auto.vb_mfr_off";   // exists: Build's manufacturer stays with Zygisk only
+  var VB_MFR_OFF_PATH = RKP_STATE + "/vb_mfr_off";   // exists: Build's manufacturer stays with Zygisk only
   // after a change to the app list or its mode: the kernel object, when loaded, takes the new per-app manufacturer at
   // once (rkpvb_lkm.sh sync); the result of the save itself stays what decides the message
   var KMFR_SYNC = " && { sh " + "/data/adb/modules/rkp_mfr_auto/rkpvb_lkm.sh" + " sync >/dev/null 2>&1; true; }";       // boot-state LKM loader (Duck + picked apps)
-  var VB_AUTO_PATH = "/data/adb/rkp_mfr_auto.vb_lkm_auto";            // opt-in auto-load at boot
-  var VB_BOOT_PATH = "/data/adb/rkp_mfr_auto.vb_lkm_boot";            // result of the last boot load
-  var VB_GUARD_PATH = "/data/adb/rkp_mfr_auto.vb_lkm_guard";          // a load in flight (boot guard)
-  var CONF_PATH = "/data/adb/rkp_mfr_auto.conf";
-  var DEV_FLAG = "/data/adb/rkp_mfr_auto.dev";   // the developer option: until=<epoch seconds> or until=forever
-  var EXCLUDE_PATH = "/data/adb/rkp_mfr_auto.exclude";
+  var VB_AUTO_PATH = RKP_STATE + "/vb_lkm_auto";            // opt-in auto-load at boot
+  var VB_BOOT_PATH = RKP_STATE + "/vb_lkm_boot";            // result of the last boot load
+  var VB_GUARD_PATH = RKP_STATE + "/vb_lkm_guard";          // a load in flight (boot guard)
+  var CONF_PATH = RKP_STATE + "/conf";
+  var DEV_FLAG = RKP_STATE + "/dev";   // the developer option: until=<epoch seconds> or until=forever
+  var EXCLUDE_PATH = RKP_STATE + "/exclude";
   var PKG_RE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/;
   // Apps picked for the green boot state (kernel patch), one package per line; Duck Detector is always on and never
   // listed. Each app in the Apps tab has a small Boot state switch for it, unless the Settings switch turned them off
   // (VB_OFF_PATH exists: only Duck gets the patch; the picks stay for later).
-  var VB_APPS_PATH = "/data/adb/rkp_mfr_auto.vb_apps";
-  var VB_OFF_PATH = "/data/adb/rkp_mfr_auto.vb_apps_off";
+  var VB_APPS_PATH = RKP_STATE + "/vb_apps";
+  var VB_OFF_PATH = RKP_STATE + "/vb_apps_off";
   // The OMK WebUI addon opens this WebUI on a card by leaving this short-lived hint just before it does (crosswebui.sh):
   // "lkm" = the kernel patch card in Settings, "vbapps" = the Apps tab (its Boot state switches).
-  var OPEN_HINT = "/data/adb/rkp_mfr_auto.open_hint";
+  var OPEN_HINT = RKP_STATE + "/open_hint";
   var DUCK_PKG = "com.eltavine.duckdetector";
   var vbApps = {};
   var vbPerApp = true;    // the Settings switch: a Boot state switch on each app (default on)
   try { localStorage.removeItem("rkpAppLayer"); } catch (e) {}   // the old Apps tab layer switch
-  var CAM_AUTO_PATH = "/data/adb/rkp_mfr_auto.cam_auto";
+  var CAM_AUTO_PATH = RKP_STATE + "/cam_auto";
   var camPkgs = {};
-  var MODE_PATH = "/data/adb/rkp_mfr_auto.mode";
-  var PROTECTED_PATH = "/data/adb/rkp_mfr_auto.protected";
+  var MODE_PATH = RKP_STATE + "/mode";
+  var PROTECTED_PATH = RKP_STATE + "/protected";
   // Mirror of kProtectedSystemPackages in zygisk/jni/main.cpp. The companion is the source of truth; the WebUI uses
   // this only to keep those built-in system apps out of the Apps list. Keep it in step if the native list changes.
   var PROTECTED_HARDCODED = ["com.android.camera", "com.android.camera2", "com.sec.android.app.camera", "com.oneplus.camera", "com.oplus.camera", "com.huawei.camera"];
@@ -1461,7 +1466,7 @@
   // ---- Backups (module/backup.sh): made before each change of the app list, the list mode and the settings file.
   var BACKUP_SH = "/data/adb/modules/rkp_mfr_auto/backup.sh";
   function bkSave(kind) { return 'sh "' + BACKUP_SH + '" save ' + kind + " >/dev/null 2>&1; "; }
-  var DEBUG_LOG_PATH = "/data/adb/rkp_mfr_auto.log";
+  var DEBUG_LOG_PATH = RKP_LOGS + "/log";
   var REPO_URL = "https://github.com/Najip/RKP-Mfr-Auto-Match";
   var USER_URL = "https://github.com/Najip";
   var THEME_KEY = "rkp_mfr_auto_theme";
@@ -1906,7 +1911,7 @@
       "settings.stock.desc": "Off by default. Turn this on if a DenyList/Unmount banking or UPI app breaks when global manufacturer is modified. Keeps global manufacturer stock and uses stealth Zygisk spoofing on non-whitelisted apps instead (requires reboot).",
       "settings.debugCard": "Debug Logging",
       "settings.debug.title": "Enable debug log",
-      "settings.debug.desc": "Logs the detected keystore module, Zygisk backend, keybox and prop state, package listing diagnostics, and per-app Zygisk actions to /data/adb/rkp_mfr_auto.log. Off by default. Found a problem? Turn it on, reboot, do what went wrong again, tap Capture Snapshot, then Report Issue: it opens a pre-filled GitHub issue. Please report there, not in chats.",
+      "settings.debug.desc": "Logs the detected keystore module, Zygisk backend, keybox and prop state, package listing diagnostics, and per-app Zygisk actions to /data/adb/rkp_mfr_auto/logs/log. Off by default. Found a problem? Turn it on, reboot, do what went wrong again, tap Capture Snapshot, then Report Issue: it opens a pre-filled GitHub issue. Please report there, not in chats.",
       "log.empty": "Debug log is empty.",
       "settings.langCard": "Language",
       "settings.lang.desc": "Follow the system language, or pick one manually.",
@@ -1967,7 +1972,7 @@
       "toast.logRefreshed": "Log refreshed.",
       "toast.logCopied": "Log copied.",
       "toast.logEmpty": "Log is empty.",
-      "toast.copyFailed": "Copy failed. File: /data/adb/rkp_mfr_auto.log",
+      "toast.copyFailed": "Copy failed. File: /data/adb/rkp_mfr_auto/logs/log",
       "toast.logCleared": "Log cleared.",
       "toast.hotApplied": "Hot-applied.",
       "toast.hotFailed": "Hot-apply failed.",
@@ -2406,7 +2411,7 @@
       "settings.stock.desc": "默认关闭。若修改全局厂商会导致处于 DenyList/卸载状态的应用（银行、UPI）异常，请开启此项。全局厂商保持原始值，改为对非白名单应用使用隐蔽的 Zygisk 伪装（需要重启）。",
       "settings.debugCard": "调试日志",
       "settings.debug.title": "启用调试日志",
-      "settings.debug.desc": "将检测到的密钥库模块、Zygisk 后端、密钥库与属性状态、应用列表诊断信息以及每个应用的 Zygisk 行为记录到 /data/adb/rkp_mfr_auto.log。默认关闭。遇到问题？开启后重启，重现问题，点“抓取快照”，再点“反馈问题”：会打开预填的 GitHub 问题页面。请在那里反馈，不要在聊天中发送。",
+      "settings.debug.desc": "将检测到的密钥库模块、Zygisk 后端、密钥库与属性状态、应用列表诊断信息以及每个应用的 Zygisk 行为记录到 /data/adb/rkp_mfr_auto/logs/log。默认关闭。遇到问题？开启后重启，重现问题，点“抓取快照”，再点“反馈问题”：会打开预填的 GitHub 问题页面。请在那里反馈，不要在聊天中发送。",
       "log.empty": "调试日志为空。",
       "settings.langCard": "语言",
       "settings.lang.desc": "跟随系统语言，或手动选择。",
@@ -2467,7 +2472,7 @@
       "toast.logRefreshed": "日志已刷新。",
       "toast.logCopied": "日志已复制。",
       "toast.logEmpty": "日志为空。",
-      "toast.copyFailed": "复制失败。文件：/data/adb/rkp_mfr_auto.log",
+      "toast.copyFailed": "复制失败。文件：/data/adb/rkp_mfr_auto/logs/log",
       "toast.logCleared": "日志已清除。",
       "toast.hotApplied": "已立即应用。",
       "toast.hotFailed": "立即应用失败。",
@@ -2592,7 +2597,7 @@
   // Slow jobs run in the background: KernelSU's WebUI freezes the page while a root command runs, so a long one (load,
   // dump, install, save log) would also stop the busy spinner. The job writes its output to files and the page asks for
   // them every half second with short commands, as the OMK WebUI addon does.
-  var BG_DIR = "/data/adb/rkp_mfr_auto_bg";
+  var BG_DIR = RKP_HOME + "/bg";
   function shq(v) { return "'" + String(v).replace(/'/g, "'\\''") + "'"; }
   function ksuExecBg(cmd) {
     var base = BG_DIR + "/" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -3093,7 +3098,7 @@
   }
 
   // App list mode: "black" (default) = every app keeps its real manufacturer except the listed ones; "white" = only the
-  // listed apps keep it. The file /data/adb/rkp_mfr_auto.mode holds "black" or "white"; missing = black.
+  // listed apps keep it. The file state/mode holds "black" or "white"; missing = black.
   var listMode = "black";
   function setI18nKey(id, key) {
     var el = document.getElementById(id);
@@ -3217,7 +3222,7 @@
     var showSys = document.getElementById("showSystemToggle").checked;
     countEl.textContent = t("common.loading");
     var listP = ksuExec(runScriptCmd(showSys ? "--list-apps all" : "--list-apps"));
-    // the list file, then the Pixel Camera packages the module found (rkp_mfr_auto.cam_auto: only on a real Pixel or a
+    // the list file, then the Pixel Camera packages the module found (state/cam_auto: only on a real Pixel or a
     // Pixel based ROM, checked at boot). --list-apps leaves those out, and so must the "not installed" entries below.
     var fileP = ksuExec('cat "' + EXCLUDE_PATH + '" 2>/dev/null; echo "@@CAM"; cat "' + CAM_AUTO_PATH + '" 2>/dev/null; echo "@@PROT"; cat "' + PROTECTED_PATH + '" 2>/dev/null; echo "@@VB"; cat "' + VB_APPS_PATH + '" 2>/dev/null');
     return Promise.all([listP, fileP]).then(function (rr) {
@@ -3588,7 +3593,7 @@
   }
   // The line on the module card in the manager: "⬆️ Update: vX (Channel)" while the chosen channel has a newer build, written
   // after each check and when the channel changes. Any install removes it (customize.sh).
-  var UPD_NOTE_FILE = "/data/adb/rkp_mfr_auto.update.note";
+  var UPD_NOTE_FILE = RKP_STATE + "/update.note";
   function writeUpdNote() {
     if (!updLatest) return Promise.resolve();
     var sl = updLatest[updChannel()];
@@ -3635,16 +3640,16 @@
   // at the top of Home. The last answer from GitHub is kept and reused for AUTO_GAP while this version is installed, so
   // opening the WebUI often does not use up GitHub's 60 requests an hour. "Later" hides a prompt until a newer version
   // comes (one line each in LATER_FILE: "self|<channel>|<tag>" or "x|<module>|<tag>").
-  var AUTO_FILE = "/data/adb/rkp_mfr_auto.update_autocheck";
-  var CACHE_FILE = "/data/adb/rkp_mfr_auto.update_cache.json";
-  var LATER_FILE = "/data/adb/rkp_mfr_auto.update_later";
+  var AUTO_FILE = RKP_STATE + "/update_autocheck";
+  var CACHE_FILE = RKP_STATE + "/update_cache.json";
+  var LATER_FILE = RKP_STATE + "/update_later";
   var AUTO_GAP = 6 * 3600 * 1000;
   var updAuto = false, updLater = [], crossUpd = null;
   // The companion module (OMK WebUI addon). Its WebUI writes this note when it finds a newer version on its chosen
   // channel (any install of it removes the note). While linked to the OhMyKeymint card its WebUI opens from that card.
   var ADDON = { id: "omk_control", ids: "omk_control oh_my_keymint", name: "OMK WebUI addon", note: "/data/adb/omk_control/self_update.note", repo: "https://github.com/Najip/OhMyKeymint-webui-addon" };
   var CROSS_SH = "/data/adb/modules/rkp_mfr_auto/crosswebui.sh";
-  var CROSS_OUT = "/data/adb/rkp_mfr_auto.cross";
+  var CROSS_OUT = RKP_STATE + "/cross";
   function b64utf8(str) { return btoa(unescape(encodeURIComponent(str))); }
   function saveUpdCache() {
     if (!updLatest) return;
@@ -3783,8 +3788,8 @@
   }
 
   // ---- Progress: one bar (download 0-60 %, install 60-100 %, then the close countdown) and the live output under it.
-  var PROG_FILE = "/data/adb/rkp_mfr_auto.update.progress";
-  var ZIP_FILE = "/data/adb/rkp_mfr_auto_tmp/rkp_mfr_auto_update.zip";
+  var PROG_FILE = RKP_STATE + "/update.progress";
+  var ZIP_FILE = RKP_HOME + "/tmp/rkp_mfr_auto_update.zip";
   var FAIL_KEY = "rkp_mfr_auto_upd_failcount";
   var updFailed = "", updFailCount = 0;
   function progShow(on) { document.getElementById("updProg").style.display = on ? "flex" : "none"; }
@@ -5148,7 +5153,7 @@
   // StrongBox: a phone that has it gets a red notice. This module only matches manufacturer props; it does not fix
   // StrongBox attestation. The Home card stays until "I understand." is ticked and Dismiss is pressed (remembered in a
   // file); the Settings card is always shown.
-  var SB_ACK_FILE = "/data/adb/rkp_mfr_auto.strongbox_ack";
+  var SB_ACK_FILE = RKP_STATE + "/strongbox_ack";
   function loadStrongbox() {
     var cmd = 'sb=0; case "$(pm has-feature android.hardware.strongbox_keystore 2>/dev/null || cmd package has-feature android.hardware.strongbox_keystore 2>/dev/null)" in *true*) sb=1;; esac; ' +
       '[ "$sb" = 0 ] && ls /vendor/etc/permissions /system/etc/permissions /odm/etc/permissions 2>/dev/null | grep -qi strongbox && sb=1; ' +
@@ -5173,7 +5178,7 @@
   // App-list changes (toggling an app, or switching Blacklist/Whitelist) re-route attestation and can disrupt the
   // keystore for banking, RCS and attestation-checker apps. The Apps tab shows a red warning until "I understand."
   // is ticked and Dismiss is pressed; the choice is remembered in a file so it stays dismissed (issue #25 context).
-  var APPLIST_WARN_FILE = "/data/adb/rkp_mfr_auto.applist_warn_ack";
+  var APPLIST_WARN_FILE = RKP_STATE + "/applist_warn_ack";
   function loadAppsWarn() {
     return ksuExec('ack=0; [ -f "' + APPLIST_WARN_FILE + '" ] && ack=1; echo "ACK=$ack"').then(function (res) {
       var acked = /ACK=1/.test(res.stdout);
@@ -5193,7 +5198,7 @@
 
   // One time after the update that made Blacklist the default: the installer switched a whitelist user over and left
   // this file (it holds how many apps the old whitelist had). Shown on Home until "Got it".
-  var MODE_NOTICE_FILE = "/data/adb/rkp_mfr_auto.mode_notice";
+  var MODE_NOTICE_FILE = RKP_STATE + "/mode_notice";
   function loadModeNotice() {
     return ksuExec('cat "' + MODE_NOTICE_FILE + '" 2>/dev/null').then(function (res) {
       var raw = String(res.stdout || "").trim();

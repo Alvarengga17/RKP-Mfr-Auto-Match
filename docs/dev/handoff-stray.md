@@ -1,8 +1,8 @@
 # Handoff: stray files in /data/adb
 
 Updated 2026-12-18. Why the module's files are scattered in `/data/adb`, from a file manager
-screenshot of the 14T Pro (2026-12-18) and the code on `feat/lkm-spoof`. The fix plan is at the top of
-[handoff.md](handoff.md) ("Do first").
+screenshot of the 14T Pro (2026-12-18) and the code on `feat/lkm-spoof`. Fixed on `feat/lkm-spoof` (2026-12-18): see
+[handoff.md](handoff.md), "Done 2026-12-18: tidy /data/adb". Kept for the why.
 
 ## Cause 1: every feature added its own file at the top of /data/adb
 

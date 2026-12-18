@@ -16,18 +16,20 @@
 
 namespace {
 
-constexpr const char *kMfrPath = "/data/adb/rkp_mfr_auto.mfr";
-constexpr const char *kRealMfrPath = "/data/adb/rkp_mfr_auto.real_mfr";
-constexpr const char *kConfPath = "/data/adb/rkp_mfr_auto.conf";
-constexpr const char *kExcludePath = "/data/adb/rkp_mfr_auto.exclude";
-constexpr const char *kModePath = "/data/adb/rkp_mfr_auto.mode";
-constexpr const char *kProtectedPath = "/data/adb/rkp_mfr_auto.protected";
-constexpr const char *kCamAutoPath = "/data/adb/rkp_mfr_auto.cam_auto";
-constexpr const char *kHotAppliedPath = "/data/adb/rkp_mfr_auto.hot_applied";
-constexpr const char *kDebugLogPath = "/data/adb/rkp_mfr_auto.log";
+// The module keeps its files in one folder, /data/adb/rkp_mfr_auto (module/paths.sh): settings and state in state/,
+// the debug log in logs/. The scripts make the folder at boot, before zygote starts. Keep these in step with paths.sh.
+constexpr const char *kMfrPath = "/data/adb/rkp_mfr_auto/state/mfr";
+constexpr const char *kRealMfrPath = "/data/adb/rkp_mfr_auto/state/real_mfr";
+constexpr const char *kConfPath = "/data/adb/rkp_mfr_auto/state/conf";
+constexpr const char *kExcludePath = "/data/adb/rkp_mfr_auto/state/exclude";
+constexpr const char *kModePath = "/data/adb/rkp_mfr_auto/state/mode";
+constexpr const char *kProtectedPath = "/data/adb/rkp_mfr_auto/state/protected";
+constexpr const char *kCamAutoPath = "/data/adb/rkp_mfr_auto/state/cam_auto";
+constexpr const char *kHotAppliedPath = "/data/adb/rkp_mfr_auto/state/hot_applied";
+constexpr const char *kDebugLogPath = "/data/adb/rkp_mfr_auto/logs/log";
 // Build's manufacturer through the kernel object (module/rkpvb_lkm.sh, mfr_sync): the apps it covers for one zygote64,
 // and the object's own word that it has that config
-constexpr const char *kKmapPath = "/data/adb/rkp_mfr_auto.mfr_kmap";
+constexpr const char *kKmapPath = "/data/adb/rkp_mfr_auto/state/mfr_kmap";
 constexpr const char *kKmfrParam = "/sys/module/rkpvb/parameters/mfr";
 constexpr off_t kMaxLogBytes = 256 * 1024;
 static pthread_mutex_t g_log_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -540,7 +542,7 @@ static void companion_handler(int fd) {
     // attestation verifiers (Key Attestation, Trust Attestor): always the real manufacturer too, in both modes, so
     // the value they read matches what OMK attests. Spoofing them makes their Build-vs-attested check fail (#25).
     if (is_stock_identity_package(proc_name)) is_wl = true;
-    // protected system apps (camera and the like, plus anything in rkp_mfr_auto.protected): always the real
+    // protected system apps (camera and the like, plus anything in state/protected): always the real
     // manufacturer so they keep running.
     if (is_protected_package(proc_name)) is_wl = true;
     // Detectors always get the spoof, whatever any list, manager, verifier or protected entry says above. This single

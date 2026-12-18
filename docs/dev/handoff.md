@@ -3,21 +3,27 @@
 Updated 2026-12-18. For whoever picks this module up next: where things stand, what is not
 checked yet, and how to work here. Keep it current at each milestone.
 
-## Do first (asked 2026-12-18): tidy /data/adb
+## Done 2026-12-18: tidy /data/adb (not checked on a phone yet)
 
-Najip: "Folder of rkp mfr auto match is a mess. Fix it." The module keeps about 50 loose files
-(`/data/adb/rkp_mfr_auto.*`) and 5 folders (`rkp_mfr_auto_backup`, `_bg`, `_export`, `_lkm`, `_tmp`)
-directly in /data/adb. Why, file by file, and the world-writable files at boot:
-[handoff-stray.md](handoff-stray.md). Plan:
-1. One folder, `/data/adb/rkp_mfr_auto/` (0700), with subfolders (state/, lkm/, backup/, bg/,
-   export/, tmp/, logs/); one path constant per file in a shared shell include and in the WebUI, no
-   hard-coded paths left (`grep -rn '/data/adb/rkp_mfr_auto' module`).
-2. Migration on install and at boot: move each old file to its new place if the new one is absent,
-   then delete the old one; safe to run twice; logged. Uninstall removes the folder.
-3. Keep the other end in step: the OhMyKeymint WebUI addon reads RKP's boot-state files
-   (Keybox and Targets tabs); update it in the same change, reading both old and new paths for one
-   release. Also check tools/custom-lkm and the docs.
-4. Tests (tests/*.sh) for the migration; WebUI harness paths; then a canary and a phone check.
+Najip: "Folder of rkp mfr auto match is a mess. Fix it." Why it was a mess: [handoff-stray.md](handoff-stray.md).
+- **One folder**, `/data/adb/rkp_mfr_auto/` (0700): `state/` (the old `rkp_mfr_auto.<name>` files, same names),
+  `logs/` (`log*`, `update.log*`, `migrate.log`), `lkm/ backup/ bg/ export/ tmp/` (the old `rkp_mfr_auto_<name>` folders).
+  Paths come from `module/paths.sh` (sourced by every script); the WebUI (`RKP_HOME` in index.html) and
+  `zygisk/jni/main.cpp` hold the same paths. `tests/paths.test.sh` fails if an old path comes back.
+- **The move**: at install `rkp_migrate bridge` moves everything and leaves a link at each old name, because the
+  version being replaced runs from the old names until the reboot (this update changes the Zygisk library, so it
+  never hot-installs). The first boot (`post-fs-data.sh` without arguments) drops the links and moves anything still
+  loose. A newer file is never overwritten; safe to run twice; each change goes to `logs/migrate.log`.
+- **Modes**: the folder is root-only, so no file in it is reachable by others whatever its mode; moved files lose
+  group/other bits, and `vb_lkm_boot` / `vb_lkm_loaded` are written 0600. No blanket `umask 077`: the same scripts write
+  module.prop and exports, where it could break things.
+- **Uninstall** removes the folder and any old-layout leftovers (`rkp_remove_all`).
+- **OMK addon** (branch `fix/rkp-folder` there): reads and writes RKP's files in whichever layout the installed RKP
+  uses; the old layout can go one release after this ships.
+- **Open**: `module/rkpvb_jstr_diag_v2.sh` (shipped diagnostic) is used by neither the WebUI nor the docs; keep or drop
+  is the owner's call. `mode_migrated` (an earlier settings move) can go once nobody updates from that old a version.
+- **To check on the phone**: update from v0.4.8, reboot, `ls -la /data/adb | grep rkp` shows only the folder (and
+  `modules/`), the settings and app lists survived, `logs/migrate.log` lists the moves, Duck and Play Integrity as before.
 
 ## Where things are
 

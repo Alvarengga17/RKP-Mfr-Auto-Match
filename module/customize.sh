@@ -10,9 +10,18 @@ set_perm "$MODPATH/backup.sh" 0 0 0755
 for _b in "$MODPATH/lkm/lkmloader" "$MODPATH"/lkm/helper/*/rkpvb_va "$MODPATH"/lkm/helper/*/rkpvb_jstr; do
   if [ -f "$_b" ]; then set_perm "$_b" 0 0 0755; fi
 done
+# The module's own files live in one folder now (paths.sh). Move the loose files an older version left in /data/adb
+# into it, and leave a link at each old name: the version being replaced keeps running from the old names until the
+# reboot this update needs (its Zygisk library changes). The first boot of this version drops the links.
+. "$MODPATH/paths.sh" || abort "! paths.sh missing from the package"
+_rkp_mig=$(rkp_migrate bridge)
+if [ -n "$_rkp_mig" ]; then
+  ui_print "- Moved $(printf '%s\n' "$_rkp_mig" | grep -c '^moved ') settings files into $RKP_HOME"
+  printf '%s install\n%s\n' "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)" "$_rkp_mig" >> "$RKP_LOGS/migrate.log" 2>/dev/null
+fi
 # Any install brings the module up to date: drop the "update available" note on the module card
 # and remove legacy files from world-searchable /dev and /data/local/tmp paths.
-rm -f /data/adb/rkp_mfr_auto.update.note /data/adb/rkp_mfr_auto.update_cache.json \
+rm -f "$RKP_STATE/update.note" "$RKP_STATE/update_cache.json" \
       /dev/.rkp_mfr_auto_boot_dbg /dev/.rkp_mfr_auto_idle_idx \
       /data/local/tmp/rkp_mfr_auto_update.zip /data/local/tmp/rkp_mfr_auto_update.zip.part \
       /data/local/tmp/omk_control_install.zip /data/local/tmp/omk_control_install.zip.json 2>/dev/null
@@ -30,7 +39,7 @@ call_script() {
 }
 
 LIVE_DIR="/data/adb/modules/rkp_mfr_auto"
-REBOOT_FLAG="/data/adb/rkp_mfr_auto.reboot"
+REBOOT_FLAG="$RKP_STATE/reboot"
 
 # Zygisk backend detection and keybox discovery live in post-fs-data.sh. Running
 # it in the read-only --keybox mode keeps install-time and boot-time results in
@@ -41,7 +50,7 @@ fi
 KB_INFO=$(call_script "$MODPATH/post-fs-data.sh" --keybox 2>/dev/null)
 ZYGISK_BACKEND=$(printf '%s\n' "$KB_INFO" | sed -n 's/^ZYGISK_BACKEND=//p' | head -n 1)
 
-LKM_ONLY_FILE="/data/adb/rkp_mfr_auto.lkm_only"
+LKM_ONLY_FILE="$RKP_STATE/lkm_only"
 if [ -z "$ZYGISK_BACKEND" ]; then
   ui_print "! No Zygisk backend detected."
   # Without Zygisk the module can still run on its kernel object alone (LKM mode: the green boot state, and Build's
@@ -79,14 +88,14 @@ fi
 
 # Old builds listed GCam ports / OEM cameras here. Start clean, the next
 # boot (or opening the WebUI) re-checks for Pixel Camera only.
-: > /data/adb/rkp_mfr_auto.cam_auto 2>/dev/null
+: > "$RKP_STATE/cam_auto" 2>/dev/null
 
 # The vendor prop toggle is gone from the WebUI. Reset it right at install so
 # an old "on" value cannot stick around; the debug log choice is kept. Props
 # changed by the old toggle only go back on reboot, so ask for one.
 # STOCK_GLOBAL_MFR is carried over as it is: post-fs-data.sh sets it from the
 # phone model (needs_stock_global) at every boot and Hot Apply.
-OLD_CONF="/data/adb/rkp_mfr_auto.conf"
+OLD_CONF="$RKP_STATE/conf"
 NEED_REBOOT=0
 [ -f "$REBOOT_FLAG" ] && NEED_REBOOT=1
 if [ -f "$OLD_CONF" ]; then
@@ -158,6 +167,7 @@ if [ "$HOT_API" = "1" ]; then
   TARGET_SCRIPT="$MODPATH/post-fs-data.sh"
 elif [ "$CAN_HOT_INSTALL" = "1" ]; then
   ui_print "- Zygisk libraries unchanged; hot-installing WebUI & scripts..."
+  cp -f "$MODPATH/paths.sh" "$LIVE_DIR/paths.sh"   # every script below sources it: copy it first
   cp -f "$MODPATH/post-fs-data.sh" "$LIVE_DIR/post-fs-data.sh"
   cp -f "$MODPATH/service.sh" "$LIVE_DIR/service.sh"
   [ -f "$MODPATH/uninstall.sh" ] && cp -f "$MODPATH/uninstall.sh" "$LIVE_DIR/uninstall.sh"

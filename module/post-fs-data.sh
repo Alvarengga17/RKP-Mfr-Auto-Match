@@ -1,30 +1,38 @@
 #!/system/bin/sh
 MODDIR="${0%/*}"
 LOG="$MODDIR/last.log"
-CONF="/data/adb/rkp_mfr_auto.conf"
-MFR_FILE="/data/adb/rkp_mfr_auto.mfr"
-REAL_MFR_FILE="/data/adb/rkp_mfr_auto.real_mfr"
+# The module's own files live in one folder (paths.sh). On the boot run, move what an older version left loose in
+# /data/adb and drop the links its install left; each change is noted in logs/migrate.log.
+RKP_ADB="${RKP_TEST_ADB:-/data/adb}"
+. "$MODDIR/paths.sh" || exit 1
+if [ -z "$1" ]; then
+  _rkp_mig=$(rkp_migrate)
+  [ -n "$_rkp_mig" ] && printf '%s\n%s\n' "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)" "$_rkp_mig" >> "$RKP_LOGS/migrate.log" 2>/dev/null
+fi
+CONF="$RKP_STATE/conf"
+MFR_FILE="$RKP_STATE/mfr"
+REAL_MFR_FILE="$RKP_STATE/real_mfr"
 # OMK WebUI addon handshake (paired use only; RKP and OMK each work standalone without it). RKP_ABI is the capability
 # contract version - bump it when the fields OMK relies on change; RKP_CAPS lists the features this build guarantees.
 # OMK reads ABI_FILE / the RKP_ABI line in --status and requires a minimum before it trusts REAL_MFR and the status.
-ABI_FILE="/data/adb/rkp_mfr_auto.abi"
+ABI_FILE="$RKP_STATE/abi"
 RKP_ABI=2
 RKP_CAPS="real_mfr status hot_apply boot_recapture"
-EXCLUDE_FILE="/data/adb/rkp_mfr_auto.exclude"
-MODE_FILE="/data/adb/rkp_mfr_auto.mode"     # "white" = whitelist mode; anything else or missing = blacklist (default)
-CAM_AUTO_FILE="/data/adb/rkp_mfr_auto.cam_auto"
-REBOOT_FLAG="/data/adb/rkp_mfr_auto.reboot"
+EXCLUDE_FILE="$RKP_STATE/exclude"
+MODE_FILE="$RKP_STATE/mode"     # "white" = whitelist mode; anything else or missing = blacklist (default)
+CAM_AUTO_FILE="$RKP_STATE/cam_auto"
+REBOOT_FLAG="$RKP_STATE/reboot"
 # The WebUI's developer option: one line, until=<epoch seconds> (on for 7 days) or until=forever. Written by the
 # WebUI; --status reports it and removes it once its time is over.
-DEV_FLAG="/data/adb/rkp_mfr_auto.dev"
-DEBUG_LOG_FILE="/data/adb/rkp_mfr_auto.log"
-UPD_NOTE_FILE="/data/adb/rkp_mfr_auto.update.note"
-BOOT_DBG_FILE="/data/adb/rkp_mfr_auto.boot_dbg"
-IDLE_IDX_FILE="/data/adb/rkp_mfr_auto.idle_idx"
-HOT_APPLIED_FILE="/data/adb/rkp_mfr_auto.hot_applied"
+DEV_FLAG="$RKP_STATE/dev"
+DEBUG_LOG_FILE="$RKP_LOGS/log"
+UPD_NOTE_FILE="$RKP_STATE/update.note"
+BOOT_DBG_FILE="$RKP_STATE/boot_dbg"
+IDLE_IDX_FILE="$RKP_STATE/idle_idx"
+HOT_APPLIED_FILE="$RKP_STATE/hot_applied"
 # Advanced opt-in (no WebUI switch, on purpose): when this marker file exists, per-app mode is forced
 # on any phone (see the STOCK_GLOBAL_MFR block below). Create it from a root shell to turn it on.
-PER_APP_FILE="/data/adb/rkp_mfr_auto.per_app"
+PER_APP_FILE="$RKP_STATE/per_app"
 # Android 17+, only on the phones that keep ro.product.manufacturer stock (needs_stock_global): the keybox's
 # manufacturer is also written here. Nothing reads this prop by itself. The Zygisk part switches on libc's
 # "appcompat override" lookup inside Duck Detector's own process, and there every read of ro.product.manufacturer
@@ -38,10 +46,10 @@ OVERRIDE_MIN_SDK=37
 # Camera safety net (camera_crash_check): GLOBAL_STAMP is touched each time ro.product.manufacturer is changed for the
 # whole phone, and a camera service crash dump newer than it marks the phone in CAM_CRASH_FILE. A marked phone keeps
 # its own value from then on, as the phones in STOCK_RULES do. Delete CAM_CRASH_FILE to try the change again.
-CAM_CRASH_FILE="/data/adb/rkp_mfr_auto.cam_crash"
-GLOBAL_STAMP="/data/adb/rkp_mfr_auto.global_since"
+CAM_CRASH_FILE="$RKP_STATE/cam_crash"
+GLOBAL_STAMP="$RKP_STATE/global_since"
 TOMBSTONE_DIR="/data/tombstones"
-TMP_DIR="/data/adb/rkp_mfr_auto_tmp"
+TMP_DIR="$RKP_TMP"
 MODPROP="$MODDIR/module.prop"
 
 cur_boot_id() {
@@ -190,8 +198,8 @@ ZYGISK_BACKEND=$(detect_zygisk_backend)
 # Installed without Zygisk (customize.sh: the kernel object loaded on this phone instead): the kernel patch is the
 # module's engine. Only while no Zygisk is found; once one is, the module works the usual way again. LKM_MODE_FILE says
 # so for this boot to rkpvb_lkm.sh (written by the boot and hot-apply runs below).
-LKM_ONLY_FILE="/data/adb/rkp_mfr_auto.lkm_only"
-LKM_MODE_FILE="/data/adb/rkp_mfr_auto.lkm_mode"
+LKM_ONLY_FILE="$RKP_STATE/lkm_only"
+LKM_MODE_FILE="$RKP_STATE/lkm_mode"
 LKM_ONLY=0
 [ -z "$ZYGISK_BACKEND" ] && [ -f "$LKM_ONLY_FILE" ] && LKM_ONLY=1
 ENGINE="$ZYGISK_BACKEND"
@@ -263,7 +271,7 @@ EOF
 # Camera services are vendor programs named after camera + provider (AOSP, Qualcomm, Samsung, Meizu) or MediaTek's
 # camerahalserver. Only dumps newer than GLOBAL_STAMP count, so an old crash from before the change never does. A
 # false hit only keeps the prop stock (the camera is safe; a detector may show the manufacturer mismatch). It cannot
-# catch a camera that fails without crashing its service: there, `touch /data/adb/rkp_mfr_auto.per_app` does it.
+# catch a camera that fails without crashing its service: there, `touch $RKP_STATE/per_app` does it.
 # service.sh watches the dump folder while the prop is changed, so the switch happens within seconds, not at the next
 # boot. CAM_CRASH_NEW=1 when this run found it (logged once dlog exists).
 CAM_CRASH_NEW=0
@@ -307,7 +315,7 @@ fi
 # keep the phone's own manufacturer and are never disturbed). There is deliberately no WebUI toggle: in
 # per-app mode an app that is neither a built-in detector nor on the Apps list is NOT spoofed, so flipping
 # this blind can quietly change which apps pass. Enable it from a root shell instead:
-#   touch /data/adb/rkp_mfr_auto.per_app   (delete the file to return to the global default)
+#   touch $RKP_STATE/per_app   (delete the file to return to the global default)
 STOCK_GLOBAL_MFR=0
 needs_stock_global && STOCK_GLOBAL_MFR=1
 # The crash dumps are only looked through by the runs that may act on them; the read-only modes go by the mark.
@@ -643,7 +651,7 @@ KS_MODULES=""
 KS_ENABLED_COUNT=0
 KS_PRIMARY=""
 TEESIM_MFR_OVERRIDE=""
-SEEN_FILE="/data/adb/rkp_mfr_auto.seen.$$"
+SEEN_FILE="$RKP_STATE/seen.$$"
 TMP_PROP=""
 ADDON_ZIP=""
 SU_RC=""
@@ -1384,7 +1392,7 @@ emit_diag_log() {
 if [ "$1" = "--export-log" ] || [ "$1" = "--export-log-public" ]; then
   TS=$(date '+%Y%m%d_%H%M%S' 2>/dev/null || echo "latest")
   if [ "$1" = "--export-log" ]; then
-    OUT_DIR="/data/adb/rkp_mfr_auto_export"
+    OUT_DIR="$RKP_EXPORT"
     mkdir -p "$OUT_DIR" 2>/dev/null
     chmod 0700 "$OUT_DIR" 2>/dev/null
   else
@@ -1671,8 +1679,8 @@ if [ "$1" = "--save-log" ]; then
     echo "=== Last boot log ($LOG) ==="
     if [ -f "$LOG" ]; then cat "$LOG"; else echo "(none)"; fi
     echo ""
-    echo "=== Updater output (/data/adb/rkp_mfr_auto.update.log) ==="
-    if [ -s /data/adb/rkp_mfr_auto.update.log ]; then cat /data/adb/rkp_mfr_auto.update.log; else echo "(none)"; fi
+    echo "=== Updater output ($RKP_LOGS/update.log) ==="
+    if [ -s $RKP_LOGS/update.log ]; then cat $RKP_LOGS/update.log; else echo "(none)"; fi
     echo ""
     echo "=== Downloaders (first one is tried first) ==="
     dl_tools | tr '\n' ' '; echo ""
@@ -1694,7 +1702,7 @@ if [ "$1" = "--save-log" ]; then
       for p in bp_addr duck_uid apps debug; do
         [ -r "/sys/module/rkpvb/parameters/$p" ] && echo "param $p=$(cat "/sys/module/rkpvb/parameters/$p" 2>/dev/null)"
       done
-      echo "picked apps (/data/adb/rkp_mfr_auto.vb_apps): $(tr '\n' ' ' < /data/adb/rkp_mfr_auto.vb_apps 2>/dev/null)"
+      echo "picked apps ($RKP_STATE/vb_apps): $(tr '\n' ' ' < $RKP_STATE/vb_apps 2>/dev/null)"
       ls -la "$MODDIR/lkm/ko" 2>/dev/null
       echo "--- kernel log (rkpvb), last 150 lines"
       dmesg 2>/dev/null | grep 'rkpvb' | tail -n 150
@@ -1782,7 +1790,7 @@ sha_of() {
 # fetch    downloads the zip (only from this repository's GitHub releases) and checks that it is this module
 # install  runs the manager's own installer (KernelSU, APatch or Magisk) on that zip. The installer keeps the
 #          hot-install rule: when the native Zygisk code did not change nothing needs a reboot, otherwise the
-#          module card and the WebUI banner ask for one. The installer's output is in /data/adb/rkp_mfr_auto.update.log.
+#          module card and the WebUI banner ask for one. The installer's output is in $RKP_LOGS/update.log.
 # Prints UPD_RESULT=ok|<reason>; after install also UPD_APPLY=hot (live now) or reboot (reboot needed).
 if [ "$1" = "--self-update" ]; then
   SU_BASE="https://github.com/Najip/RKP-Mfr-Auto-Match/releases/download/"
@@ -1790,9 +1798,9 @@ if [ "$1" = "--self-update" ]; then
   mkdir -p "$SU_DIR" 2>/dev/null && chmod 0700 "$SU_DIR" 2>/dev/null
   SU_ZIP="$SU_DIR/rkp_mfr_auto_update.zip"
   SU_PART="$SU_ZIP.part"
-  SU_LOG="${RKP_TEST_ADB:-/data/adb}/rkp_mfr_auto.update.log"
+  SU_LOG="$RKP_LOGS/update.log"
   # Live progress for the WebUI (read while an update runs): what the downloader tries, then the installer's own output.
-  SU_PROG="${RKP_TEST_ADB:-/data/adb}/rkp_mfr_auto.update.progress"
+  SU_PROG="$RKP_STATE/update.progress"
   su_ours() { [ -f "$1" ] && unzip -p "$1" module.prop 2>/dev/null | tr -d '\r' | grep -q '^id=rkp_mfr_auto$'; }
   case "$2" in
     fetch)
@@ -1837,7 +1845,7 @@ if [ "$1" = "--self-update" ]; then
       if [ "${SU_EXIT:-1}" = 0 ]; then
         # customize.sh clears the reboot flag on a hot install and sets it when the Zygisk code changed.
         SU_ADB="${RKP_TEST_ADB:-/data/adb}"
-        if [ -f "$SU_ADB/rkp_mfr_auto.reboot" ]; then
+        if [ -f "$RKP_STATE/reboot" ]; then
           echo "- Done: the Zygisk code changed, reboot to load it" >> "$SU_PROG"
           echo "UPD_APPLY=reboot"
         else

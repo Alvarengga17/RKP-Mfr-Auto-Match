@@ -13,7 +13,7 @@ fail=0
 has() { if printf '%s' "$2" | grep -q -- "$3"; then echo "ok   $1"; else echo "FAIL $1: '$3' not in output"; fail=1; fi; }
 M="$T/mod"; mkdir -p "$M/lkm/helper/arm64-v8a" "$T/bin" "$T/dl"
 printf 'id=rkp_mfr_auto\nversion=test\n' > "$M/module.prop"
-cp module/rkpvb_jstr_diag_v2.sh "$M/"
+cp module/rkpvb_jstr_diag_v2.sh module/paths.sh "$M/"
 "$CC" -std=c11 -O2 -o "$M/lkm/helper/arm64-v8a/rkpvb_jstr" lkm/helper/jni/rkpvb_jstr.c || { echo "FAIL helper"; exit 1; }
 cat > "$T/z.c" <<'C'
 #define _GNU_SOURCE

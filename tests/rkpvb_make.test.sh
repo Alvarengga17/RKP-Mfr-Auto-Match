@@ -11,8 +11,8 @@ CC=$(command -v cc || command -v gcc || command -v clang)
 [ -n "$CC" ] && command -v python3 >/dev/null || { echo "SKIP rkpvb_make (needs a C compiler and python3)"; exit 0; }
 "$CC" -std=c11 -O1 -o "$T/h" lkm/helper/jni/rkpvb_va.c lkm/helper/jni/rkpvb_kimg.c || { echo "FAIL helper does not compile"; exit 1; }
 
-M="$T/mod"; ADB="$T/adb"; BN="$T/by-name"; mkdir -p "$M/lkm/ko" "$ADB" "$BN"
-cp module/rkpvb_lkm.sh "$M/"
+M="$T/mod"; ADB="$T/adb"; BN="$T/by-name"; mkdir -p "$M/lkm/ko" "$ADB/rkp_mfr_auto/state" "$BN"
+cp module/rkpvb_lkm.sh module/paths.sh "$M/"
 ko() {  # ko <out> <vermagic>
   printf '%s\n' '__attribute__((section(".modinfo"), used)) static const char a[] = "name=rkpvb";' \
     "__attribute__((section(\".modinfo\"), used)) static const char b[] = \"vermagic=$2\";" > "$T/m.c"
@@ -82,11 +82,11 @@ has "init_boot: its slot's boot is read" "$o" "RKPVB_MAKE_KERNEL_FROM=boot_a"
 has "made" "$o" "RKPVB_MAKE=ok"
 has "with the chosen KMI" "$o" "RKPVB_MAKE_KMI=android13-5.10"
 has "and this kernel's vermagic" "$o" "RKPVB_MAKE_VERMAGIC=$CUSTOM SMP preempt mod_unload aarch64"
-has "then loaded right away (dry here)" "$o" "RKPVB_KO=$ADB/rkp_mfr_auto_lkm/made.ko"
-has "the made object says that vermagic" "$("$T/h" --ko "$ADB/rkp_mfr_auto_lkm/made.ko")" "KO_VERMAGIC=$CUSTOM SMP preempt mod_unload aarch64"
+has "then loaded right away (dry here)" "$o" "RKPVB_KO=$ADB/rkp_mfr_auto/lkm/made.ko"
+has "the made object says that vermagic" "$("$T/h" --ko "$ADB/rkp_mfr_auto/lkm/made.ko")" "KO_VERMAGIC=$CUSTOM SMP preempt mod_unload aarch64"
 o=$(st); has "status: made" "$o" "RKPVB_SRC=made"; has "status: from" "$o" "RKPVB_MADE_FROM=init_boot_a"; has "status: for" "$o" "RKPVB_MADE_FOR=$CUSTOM"
-rm -f "$ADB/rkp_mfr_auto_lkm/made.ko"
-has "a later load writes it again from the built-in object" "$(run RKPVB_TEST_RELEASE=$CUSTOM sh "$S" load)" "RKPVB_KO=$ADB/rkp_mfr_auto_lkm/made.ko"
+rm -f "$ADB/rkp_mfr_auto/lkm/made.ko"
+has "a later load writes it again from the built-in object" "$(run RKPVB_TEST_RELEASE=$CUSTOM sh "$S" load)" "RKPVB_KO=$ADB/rkp_mfr_auto/lkm/made.ko"
 has "after a kernel update: the plain object" "$(run RKPVB_TEST_RELEASE=5.10.240-Kokuban-new sh "$S" load)" "RKPVB_KO=$M/lkm/ko/android13-5.10.ko"
 check "the other slot's kernel is not the running one" "$(run RKPVB_TEST_RELEASE=$CUSTOM sh "$S" make boot_b | tail -n 1)" "RKPVB_MAKE=other-kernel"
 run sh "$S" setkmi auto >/dev/null
@@ -99,7 +99,7 @@ check "not a partition name" "$(run sh "$S" make 'boot;reboot' | tail -n 1)" "RK
 check "a missing file" "$(run sh "$S" make /nope/boot.img | tail -n 1)" "RKPVB_MAKE=no-file"
 check "remove drops the made object" "$(run sh "$S" remove)" "RKPVB_REMOVE=ok"
 has "status after remove: built in" "$(REL=$STOCK st)" "RKPVB_SRC=builtin"
-grep -q 'rkp_mfr_auto.vb_lkm_kmi' module/uninstall.sh && echo "ok   uninstall removes the chosen KMI" || { echo "FAIL uninstall.sh must remove vb_lkm_kmi"; fail=1; }
+grep -q 'rkp_remove_all' module/uninstall.sh && echo "ok   uninstall removes the chosen KMI" || { echo "FAIL uninstall.sh must remove vb_lkm_kmi"; fail=1; }
 
 # --- Make & load with an object in ("Make & load anyway"): the made one goes in first, under the boot guard; only then
 # does it replace anything. One that will not go in changes nothing, and the old one goes back in.
@@ -117,7 +117,7 @@ chmod 755 "$T/ins"
 runi() { env RKPVB_TEST=1 RKPVB_TEST_INSMOD="$T/ins" RKPVB_TEST_PROC_MODULES="$T/mods" RKPVB_GUARD_SECS=0 \
   RKPVB_TEST_ADB="$ADB" RKPVB_TEST_HELPER="$T/h" RKPVB_TEST_BYNAME="$BN" RKPVB_TEST_SLOT=_a RKPVB_TEST_PKGLIST="${PL:-$T/pl}" \
   RKPVB_TEST_PKGDIR="$T/none" RKPVB_TEST_VA=0x1000 RKPVB_TEST_RELEASE=$CUSTOM sh "$S" "$@"; }
-L="$ADB/rkp_mfr_auto_lkm"; G="$ADB/rkp_mfr_auto.vb_lkm_guard"
+L="$ADB/rkp_mfr_auto/lkm"; G="$ADB/rkp_mfr_auto/state/vb_lkm_guard"
 src() { runi status | sed -n 's/^RKPVB_SRC=//p'; }
 gone() { sleep 1; [ ! -f "$G" ] && echo "ok   $1: no guard left" || { echo "FAIL $1: the boot guard stayed"; fail=1; }; }
 runi setkmi android13-5.10 >/dev/null
@@ -131,7 +131,7 @@ check "the old one is back in (its copy)" "$(cat "$T/in" 2>/dev/null)" "$L/loade
 [ -f "$L/custom.ko" ] && [ ! -f "$L/made.src" ] && [ ! -f "$L/made.vermagic" ] && echo "ok   nothing else changed" || { echo "FAIL a failed make changed the object files"; fail=1; }
 gone "kept-old"
 rm -f "$L/custom.ko"
-echo "rkp_mfr_auto_lkm" > "$T/fail"     # neither the made one nor the old one's copy goes in
+echo "rkp_mfr_auto/lkm" > "$T/fail"     # neither the made one nor the old one's copy goes in
 check "neither goes in: the patch is off" "$(runi make boot_a | tail -n 1)" "RKPVB_MAKE=lost-old"
 check "nothing loaded" "$(cat "$T/mods")" ""
 gone "lost-old"

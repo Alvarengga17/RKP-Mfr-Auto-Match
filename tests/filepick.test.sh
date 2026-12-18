@@ -53,7 +53,7 @@ check "a folder outside is not remembered" "$(run where | sed -n 's/^START=//p')
 SD2="$T/sd2"; mkdir -p "$SD2/downloads_old"
 check "another download folder" "$(RKPVB_TEST_SDCARD="$SD2" RKPVB_TEST_ADB="$T/adb2" $P where | sed -n 's/^START=//p')" "$(cd "$SD2" && pwd -P)/downloads_old"
 check "no storage" "$(RKPVB_TEST_SDCARD="$T/none" RKPVB_TEST_ADB="$ADB" $P where | tail -n 1)" "PICK=nostorage"
-grep -q 'rkp_mfr_auto.picker' module/uninstall.sh && echo "ok   uninstall forgets the folder" || { echo "FAIL uninstall.sh must remove the picker state"; fail=1; }
+grep -q 'rkp_remove_all' module/uninstall.sh && echo "ok   uninstall forgets the folder" || { echo "FAIL uninstall.sh must remove the picker state"; fail=1; }
 grep -q 'filepick.sh' module/customize.sh && echo "ok   a hot install brings the picker" || { echo "FAIL customize.sh must copy filepick.sh"; fail=1; }
 
 [ $fail = 0 ] && echo "PASS filepick" || { echo "SOME FAILED"; exit 1; }

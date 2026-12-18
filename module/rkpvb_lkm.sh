@@ -75,11 +75,12 @@ MODNAME="rkpvb"
 
 # Runtime state, next to the module's other files in /data/adb (tests point it elsewhere).
 ADB_DIR="${RKPVB_TEST_ADB:-/data/adb}"
-AUTOFLAG="$ADB_DIR/rkp_mfr_auto.vb_lkm_auto"     # load at every boot (the WebUI toggle)
-BOOTSTATE="$ADB_DIR/rkp_mfr_auto.vb_lkm_boot"    # the last boot attempt's result, for the WebUI
-GUARD="$ADB_DIR/rkp_mfr_auto.vb_lkm_guard"       # exists while a boot load is in flight
-VB_APPS="$ADB_DIR/rkp_mfr_auto.vb_apps"          # apps picked for the boot-state patch, one package per line
-VB_APPS_OFF="$ADB_DIR/rkp_mfr_auto.vb_apps_off"  # exists: per-app boot state switched off in Settings (Duck only; the
+RKP_ADB="$ADB_DIR"; . "$MODDIR/paths.sh" || exit 1   # where the module keeps its files: one folder, see paths.sh
+AUTOFLAG="$RKP_STATE/vb_lkm_auto"     # load at every boot (the WebUI toggle)
+BOOTSTATE="$RKP_STATE/vb_lkm_boot"    # the last boot attempt's result, for the WebUI
+GUARD="$RKP_STATE/vb_lkm_guard"       # exists while a boot load is in flight
+VB_APPS="$RKP_STATE/vb_apps"          # apps picked for the boot-state patch, one package per line
+VB_APPS_OFF="$RKP_STATE/vb_apps_off"  # exists: per-app boot state switched off in Settings (Duck only; the
                                                  # picks stay in $VB_APPS for when it is switched on again)
 
 # "5.10.226-android12-9-..." -> android12-5.10; empty when the release does not say (custom kernels often drop it)
@@ -120,10 +121,10 @@ detect_abi() {
 }
 
 # Your own object (built in a fork, docs/custom-lkm.md). Outside the module folder so module updates keep it.
-LKMDIR="$ADB_DIR/rkp_mfr_auto_lkm"
+LKMDIR="$RKP_LKM"
 CUSTOM_KO="$LKMDIR/custom.ko"
 # The KMI you chose (setkmi): its built-in object loads whatever uname -r says
-KMI_PICK="$ADB_DIR/rkp_mfr_auto.vb_lkm_kmi"
+KMI_PICK="$RKP_STATE/vb_lkm_kmi"
 # Made from a boot image (make): where from, and the vermagic of that kernel. The object itself (made.ko) is written
 # again from the built-in one at every load, so a module update never leaves an older copy in use.
 MADE_SRC="$LKMDIR/made.src"
@@ -131,9 +132,9 @@ MADE_VM="$LKMDIR/made.vermagic"
 MADE_KO="$LKMDIR/made.ko"
 # What a load put in ("<cksum-size> <path>"; reload compares it with what would load now), a copy of that object (a
 # reload whose new object will not load puts it back), and what the last update's reload did ("<boot id> <result>").
-LOADED="$ADB_DIR/rkp_mfr_auto.vb_lkm_loaded"
+LOADED="$RKP_STATE/vb_lkm_loaded"
 LOADED_KO="$LKMDIR/loaded.ko"
-RELOADSTATE="$ADB_DIR/rkp_mfr_auto.vb_lkm_reload"
+RELOADSTATE="$RKP_STATE/vb_lkm_reload"
 DL_DIR="${RKPVB_TEST_DL:-/sdcard/Download}"
 DUMP_NAME="rkpvb-kernel-info.txt"
 
@@ -261,11 +262,11 @@ pick_ko() {
 # object covers goes to $MFR_KMAP, so the companion leaves those apps alone; everything else stays with Zygisk:
 # the Pixel Camera fixer, the Android 17 property override for detectors, a value that does not fit, and, until the
 # keeper below syncs again, apps installed since and a zygote64 that restarted since.
-MFR_OFF="$ADB_DIR/rkp_mfr_auto.vb_mfr_off"     # exists: Build's manufacturer stays with Zygisk only
-MFR_KMAP="$ADB_DIR/rkp_mfr_auto.mfr_kmap"      # "zp=<zygote64 pid>", then "<appid> <0|1|2>" per app the object covers
-MFR_STATE="$ADB_DIR/rkp_mfr_auto.mfr_state"    # the last sync: "on|off <reason> <apps the object covers> <apps Zygisk keeps>"
-MFR_HOLD="$ADB_DIR/rkp_mfr_auto.mfr_test"      # exists while mfr-test's setting stands: the keeper leaves it (sync ends it)
-KEEP_PID="$ADB_DIR/rkp_mfr_auto.mfr_keep.pid"  # the keeper (keep), while it runs
+MFR_OFF="$RKP_STATE/vb_mfr_off"     # exists: Build's manufacturer stays with Zygisk only
+MFR_KMAP="$RKP_STATE/mfr_kmap"      # "zp=<zygote64 pid>", then "<appid> <0|1|2>" per app the object covers
+MFR_STATE="$RKP_STATE/mfr_state"    # the last sync: "on|off <reason> <apps the object covers> <apps Zygisk keeps>"
+MFR_HOLD="$RKP_STATE/mfr_test"      # exists while mfr-test's setting stands: the keeper leaves it (sync ends it)
+KEEP_PID="$RKP_STATE/mfr_keep.pid"  # the keeper (keep), while it runs
 JSTR="${RKPVB_TEST_JSTR:-$HELPERDIR/arm64-v8a/rkpvb_jstr}"
 # mirrors of zygisk/jni/main.cpp (keep in step): root managers, attestation verifiers, protected system apps, Google's
 # core packages
@@ -290,7 +291,7 @@ mfr_off() { echo "#off $1"; return 1; }
 mfr_conf() {
   _z=$1
   [ -f "$MFR_OFF" ] && { mfr_off switched-off; return 1; }
-  _R=$(head -n 1 "$ADB_DIR/rkp_mfr_auto.real_mfr" 2>/dev/null); _K=$(head -n 1 "$ADB_DIR/rkp_mfr_auto.mfr" 2>/dev/null)
+  _R=$(head -n 1 "$RKP_STATE/real_mfr" 2>/dev/null); _K=$(head -n 1 "$RKP_STATE/mfr" 2>/dev/null)
   [ -n "$_R" ] && [ -n "$_K" ] && [ "$_R" != "$_K" ] || { mfr_off not-needed; return 1; }
   case "$_R$_K" in *[\;,:=]*) mfr_off bad-value; return 1 ;; esac
   jstr_ready || { mfr_off no-helper; return 1; }
@@ -315,14 +316,14 @@ mfr_conf() {
   done
   # what each installed app gets, as companion_handler decides it: 1 the real value, 2 the keybox's, 0 nothing,
   # z the Zygisk part
-  _black=1; [ "$(head -n 1 "$ADB_DIR/rkp_mfr_auto.mode" 2>/dev/null)" = white ] && _black=0
-  _sg=0; grep -q '^STOCK_GLOBAL_MFR=1' "$ADB_DIR/rkp_mfr_auto.conf" 2>/dev/null && _sg=1
+  _black=1; [ "$(head -n 1 "$RKP_STATE/mode" 2>/dev/null)" = white ] && _black=0
+  _sg=0; grep -q '^STOCK_GLOBAL_MFR=1' "$RKP_STATE/conf" 2>/dev/null && _sg=1
   _sdk=${RKPVB_TEST_SDK:-$(prop ro.build.version.sdk)}; case "$_sdk" in ''|*[!0-9]*) _sdk=0 ;; esac
   # LKM mode (installed without Zygisk, post-fs-data.sh): the Android 17 override for Duck needs the Zygisk part, so
   # Duck's Build fields come from the object there too
-  _zsdk=37; [ -f "$ADB_DIR/rkp_mfr_auto.lkm_mode" ] && _zsdk=999
-  _excl=" $(mfr_list "$ADB_DIR/rkp_mfr_auto.exclude")"; _cam=" $(mfr_list "$ADB_DIR/rkp_mfr_auto.cam_auto")"
-  _prot="$PROT_PKGS$(mfr_list "$ADB_DIR/rkp_mfr_auto.protected") "
+  _zsdk=37; [ -f "$RKP_STATE/lkm_mode" ] && _zsdk=999
+  _excl=" $(mfr_list "$RKP_STATE/exclude")"; _cam=" $(mfr_list "$RKP_STATE/cam_auto")"
+  _prot="$PROT_PKGS$(mfr_list "$RKP_STATE/protected") "
   _list="${RKPVB_TEST_PKGLIST:-/data/system/packages.list}"
   [ -r "$_list" ] || { mfr_off no-list; return 1; }
   _map=$(while read -r _p _u _rest; do
@@ -414,9 +415,9 @@ mfr_sync() {
 # found nothing is tried again on the next rounds, $RKPVB_KEEP_TRIES (5) times per zygote.
 keep_sig() {
   printf '%s' "$1"
-  for _f in "${RKPVB_TEST_PKGLIST:-/data/system/packages.list}" "$ADB_DIR/rkp_mfr_auto.real_mfr" "$ADB_DIR/rkp_mfr_auto.mfr" \
-            "$ADB_DIR/rkp_mfr_auto.mode" "$ADB_DIR/rkp_mfr_auto.exclude" "$ADB_DIR/rkp_mfr_auto.cam_auto" \
-            "$ADB_DIR/rkp_mfr_auto.protected" "$ADB_DIR/rkp_mfr_auto.conf"; do
+  for _f in "${RKPVB_TEST_PKGLIST:-/data/system/packages.list}" "$RKP_STATE/real_mfr" "$RKP_STATE/mfr" \
+            "$RKP_STATE/mode" "$RKP_STATE/exclude" "$RKP_STATE/cam_auto" \
+            "$RKP_STATE/protected" "$RKP_STATE/conf"; do
     printf ' %s' "$(stat -c '%Y:%s' "$_f" 2>/dev/null || echo -)"
   done
 }
@@ -547,7 +548,7 @@ cmd_load() {
   [ "$_first" != "$_apps" ] && printf '%s\n' "$_apps" > "$PARAMS/apps" 2>/dev/null
   # what went in, and a copy of it for a reload to fall back on
   mkdir -p "$LKMDIR" 2>/dev/null
-  echo "$(ko_sum "$_ko") $_ko" > "$LOADED"
+  echo "$(ko_sum "$_ko") $_ko" > "$LOADED"; chmod 0600 "$LOADED" 2>/dev/null
   [ "$_ko" = "$LOADED_KO" ] || cp -f "$_ko" "$LOADED_KO" 2>/dev/null
   echo "RKPVB_UID=${_uid:-none}"
   echo "RKPVB_VA=$_va"
@@ -584,11 +585,11 @@ cmd_sync() {
 cmd_boot() {
   if [ -f "$GUARD" ]; then
     rm -f "$GUARD" "$AUTOFLAG"
-    echo "boot-guard" > "$BOOTSTATE"
+    echo "boot-guard" > "$BOOTSTATE"; chmod 0600 "$BOOTSTATE" 2>/dev/null
     echo "RKPVB_STATE=boot-guard"
     return 1
   fi
-  echo "pending" > "$BOOTSTATE"
+  echo "pending" > "$BOOTSTATE"; chmod 0600 "$BOOTSTATE" 2>/dev/null
   _try=0
   while :; do
     touch "$GUARD"
@@ -596,7 +597,7 @@ cmd_boot() {
     _st=${_st:-load-failed}
     case "$_st" in
       loaded|loaded-insmod)
-        echo "$_st" > "$BOOTSTATE"
+        echo "$_st" > "$BOOTSTATE"; chmod 0600 "$BOOTSTATE" 2>/dev/null
         echo "RKPVB_STATE=$_st"
         sleep "${RKPVB_GUARD_SECS:-15}"
         rm -f "$GUARD"
@@ -613,7 +614,7 @@ cmd_boot() {
         fi
         ;;
     esac
-    echo "$_st" > "$BOOTSTATE"
+    echo "$_st" > "$BOOTSTATE"; chmod 0600 "$BOOTSTATE" 2>/dev/null
     echo "RKPVB_STATE=$_st"
     return 1
   done
@@ -977,7 +978,7 @@ cmd_dump() {
     echo "MACHINE=$(machine)"
     echo "KMI=$_kmi"
     echo "BUILTIN=$_builtin"
-    _m=$(head -n 1 "$ADB_DIR/rkp_mfr_auto.real_mfr" 2>/dev/null); [ -n "$_m" ] || _m=$(prop ro.product.vendor.manufacturer)
+    _m=$(head -n 1 "$RKP_STATE/real_mfr" 2>/dev/null); [ -n "$_m" ] || _m=$(prop ro.product.vendor.manufacturer)
     echo "MANUFACTURER=$_m"
     _v=$(prop ro.product.vendor.model); [ -n "$_v" ] || _v=$(prop ro.product.model); echo "MODEL=$_v"
     _v=$(prop ro.product.vendor.device); [ -n "$_v" ] || _v=$(prop ro.product.device); echo "DEVICE=$_v"
