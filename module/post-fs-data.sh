@@ -1128,6 +1128,27 @@ update_module_desc() {
     BDBG=$(read_boot_val "$BOOT_DBG_FILE")
     [ "$BDBG" = "0" ] && NEED_REBOOT=1
   fi
+  # Which variant gives apps the manufacturer, the same rule as the WebUI's Mode line (modeInfo in index.html): the
+  # kernel object (LKM) when it is loaded and its manufacturer path is on for the zygote running now, Zygisk otherwise.
+  # With both, Zygisk still serves the apps the kernel cannot (rkpvb_lkm.sh writes "on|off <why> <kernel> <zygisk>").
+  # The object loads late (service.sh), so rkpvb_lkm.sh refreshes this line (--refresh-desc) when that path changes.
+  VARIANT="Zygisk"
+  if [ "$LKM_ONLY" = "1" ]; then
+    VARIANT="LKM"
+  elif grep -q '^rkpvb ' "${RKPVB_TEST_PROC_MODULES:-/proc/modules}" 2>/dev/null; then
+    _vs=""; _vz=0
+    [ -f "$RKP_STATE/mfr_state" ] && read -r _vs _vr _vk _vz < "$RKP_STATE/mfr_state"
+    _vzp=$(pidof zygote64 2>/dev/null); _vzp=${RKPVB_TEST_ZYGOTE:-${_vzp%% *}}
+    if [ "$_vs" = on ] && [ "$(sed -n '1s/^zp=//p' "$RKP_STATE/mfr_kmap" 2>/dev/null)" = "$_vzp" ]; then
+      case "${_vz:-0}" in ''|0|*[!0-9]*) VARIANT="LKM" ;; *) VARIANT="LKM + Zygisk" ;; esac
+    fi
+  fi
+  # the label on the card: the variant, then the Zygisk in use (or idle when the kernel does it all)
+  ENGINE_SHOW="$VARIANT"
+  case "$VARIANT" in
+    Zygisk|"LKM + Zygisk") [ -n "$ZYGISK_BACKEND" ] && ENGINE_SHOW="$VARIANT · $ZYGISK_BACKEND" ;;
+    LKM) [ -n "$ZYGISK_BACKEND" ] && ENGINE_SHOW="LKM · $ZYGISK_BACKEND idle" ;;
+  esac
   OWNER_STR=""
   if [ -n "$KB_OWNER" ]; then
     OWNER_STR=" | ${KB_OWNER}"
@@ -1137,16 +1158,16 @@ update_module_desc() {
   if [ -z "$ENGINE" ]; then
     DESC="❌ Error: Zygisk missing — install ReZygisk, Zygisk Next, BreZygisk, or Magisk Zygisk"
   elif [ -z "$KB" ]; then
-    DESC="❌ Error: No keybox found (${ENGINE}${OWNER_STR}) — waiting for keybox.xml"
+    DESC="❌ Error: No keybox found (${ENGINE_SHOW}${OWNER_STR}) — waiting for keybox.xml"
   elif [ "$IS_RKP" -eq 1 ] && [ -z "$MFR" ]; then
-    DESC="❌ Error: RKP keybox has no valid manufacturer (${ENGINE}${OWNER_STR})"
+    DESC="❌ Error: RKP keybox has no valid manufacturer (${ENGINE_SHOW}${OWNER_STR})"
   elif [ "$IS_RKP" -eq 1 ] && [ -z "$RP" ]; then
-    DESC="❌ Error: resetprop not found (${ENGINE}${OWNER_STR})"
+    DESC="❌ Error: resetprop not found (${ENGINE_SHOW}${OWNER_STR})"
   elif [ "$NEED_REBOOT" = "1" ]; then
     if [ "$IS_RKP" -eq 0 ]; then
-      DESC="🔁 Needs reboot — Standby, non-RKP keybox (${ENGINE}${OWNER_STR})"
+      DESC="🔁 Needs reboot — Standby, non-RKP keybox (${ENGINE_SHOW}${OWNER_STR})"
     else
-      DESC="🔁 Needs reboot — ${ENGINE} | RKP: ${MFR}${OWNER_STR}"
+      DESC="🔁 Needs reboot — ${ENGINE_SHOW} | RKP: ${MFR}${OWNER_STR}"
     fi
   elif [ "$IS_RKP" -eq 0 ]; then
     IDLE_IDX=$(read_boot_val "$IDLE_IDX_FILE")
@@ -1156,23 +1177,23 @@ update_module_desc() {
       write_boot_val "$IDLE_IDX_FILE" "$IDLE_IDX"
     fi
     case "$IDLE_IDX" in
-      1) DESC="☕ Idle — Standard keybox, taking a break (${ENGINE}${OWNER_STR})" ;;
-      2) DESC="🛡️ All good — Non-RKP keybox, no spoofing needed (${ENGINE}${OWNER_STR})" ;;
-      3) DESC="🌙 Resting — Non-RKP keybox, nothing to spoof (${ENGINE}${OWNER_STR})" ;;
-      *) DESC="💤 Standby — Non-RKP keybox, nothing to spoof (${ENGINE}${OWNER_STR})" ;;
+      1) DESC="☕ Idle — Standard keybox, taking a break (${ENGINE_SHOW}${OWNER_STR})" ;;
+      2) DESC="🛡️ All good — Non-RKP keybox, no spoofing needed (${ENGINE_SHOW}${OWNER_STR})" ;;
+      3) DESC="🌙 Resting — Non-RKP keybox, nothing to spoof (${ENGINE_SHOW}${OWNER_STR})" ;;
+      *) DESC="💤 Standby — Non-RKP keybox, nothing to spoof (${ENGINE_SHOW}${OWNER_STR})" ;;
     esac
   else
     # Already matched: the keybox's manufacturer already is the phone's own, so nothing is spoofed. Read the phone's real
     # manufacturer from the vendor partition (not spoofed), then the saved value, and compare it with the keybox, ignoring case.
     _realm=$(getprop ro.product.vendor.manufacturer 2>/dev/null); [ -n "$_realm" ] || _realm=$(head -n 1 "$REAL_MFR_FILE" 2>/dev/null | tr -d '\r')
     if [ -n "$_realm" ] && [ "$(printf '%s' "$_realm" | tr 'A-Z' 'a-z')" = "$(printf '%s' "$MFR" | tr 'A-Z' 'a-z')" ]; then
-      DESC="✅ Already matched — ${ENGINE} | keybox: ${MFR}, no spoofing needed${OWNER_STR}"
+      DESC="✅ Already matched — ${ENGINE_SHOW} | keybox: ${MFR}, no spoofing needed${OWNER_STR}"
     else
       # the camera note only where it applies: a Pixel or Pixel-based ROM with the real Pixel Camera (list not empty)
       CAM_NOTE=""; [ -s "$CAM_AUTO_FILE" ] && CAM_NOTE=" (Pixel Camera excluded)"
       # and a word on the phones where ro.product.manufacturer is left stock, so a screenshot of the card tells
       [ "$STOCK_GLOBAL_MFR" = "1" ] && CAM_NOTE="$CAM_NOTE (system manufacturer stock)"
-      DESC="✅ Active — ${ENGINE} | RKP: ${MFR}${OWNER_STR}${CAM_NOTE}"
+      DESC="✅ Active — ${ENGINE_SHOW} | RKP: ${MFR}${OWNER_STR}${CAM_NOTE}"
     fi
   fi
   # A newer release the WebUI found when the user checked (one line, written by the WebUI, removed by every install)

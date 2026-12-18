@@ -367,7 +367,18 @@ mfr_conf() {
 
 # what the last sync did, for status and the WebUI's Mode line: "on|off <reason> <apps in the kernel> <apps with Zygisk>"
 mfr_state() {
+  _was=""; [ -f "$MFR_STATE" ] && read -r _was _ < "$MFR_STATE"
+  _zwas=""; [ -f "$MFR_STATE" ] && _zwas=$(awk '{ print ($4 > 0) }' "$MFR_STATE" 2>/dev/null)
   printf '%s %s %s %s\n' "$1" "$2" "${3:-0}" "${4:-0}" > "$MFR_STATE.new" 2>/dev/null && mv -f "$MFR_STATE.new" "$MFR_STATE"
+  # The module card says which variant gives apps the manufacturer (LKM, LKM + Zygisk or Zygisk; post-fs-data.sh
+  # update_module_desc). It is written at boot, before this object loads, so rewrite it when that changes here.
+  # In the background, and never from a test (it would rewrite the real module.prop).
+  _znow=0; [ "${4:-0}" -gt 0 ] 2>/dev/null && _znow=1
+  if [ "$_was" != "$1" ] || [ "${_zwas:-0}" != "$_znow" ]; then
+    [ -z "$RKPVB_TEST_ADB$RKPVB_TEST_INSMOD" ] && [ -f "$MODDIR/post-fs-data.sh" ] &&
+      ( sh "$MODDIR/post-fs-data.sh" --refresh-desc ) </dev/null >/dev/null 2>&1 &
+  fi
+  return 0
 }
 # give the loaded object the current "mfr" value and write what it covers for the companion (or remove that file)
 mfr_sync() {
@@ -627,6 +638,7 @@ cmd_unload() {
   do_rmmod
   if is_loaded; then echo "RKPVB_STATE=still-loaded"; return 1; fi
   rm -f "$LOADED" "$LOADED_KO"
+  mfr_state off unloaded                  # Zygisk again: the module card follows (mfr_state)
   echo "RKPVB_STATE=unloaded"
 }
 

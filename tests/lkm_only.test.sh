@@ -90,7 +90,24 @@ phone zygisk
 run
 chk "Zygisk back: ro.product.manufacturer is set for the whole phone again" '[ "$(prop ro.product.manufacturer)" = Google ]'
 chk "Zygisk back: no longer marked" '[ ! -e "$MARK" ]'
-chk "Zygisk back: the card names Zygisk Next" 'desc | grep -q "Active — Zygisk Next"'
+chk "Zygisk back: the card names the Zygisk variant and Zygisk Next" 'desc | grep -q "Active — Zygisk · Zygisk Next | RKP: Google"'
+
+# --- Zygisk and the kernel object both there: the card says which one gives apps the manufacturer (mfr_state)
+ST="$T/data/adb/rkp_mfr_auto/state"; PM="$T/proc_modules"
+echo "rkpvb 16384 0 - Live 0x0" > "$PM"; echo "zp=4242" > "$ST/mfr_kmap"
+card() { RKPVB_TEST_PROC_MODULES="$PM" RKPVB_TEST_ZYGOTE="${1:-4242}" run --refresh-desc; desc; }
+echo "on ok 12 0" > "$ST/mfr_state"
+chk "kernel does it all: LKM, Zygisk Next idle" 'card | grep -q "Active — LKM · Zygisk Next idle | RKP: Google"'
+echo "on ok 12 3" > "$ST/mfr_state"
+chk "kernel plus Zygisk for some apps: LKM + Zygisk" 'card | grep -q "Active — LKM + Zygisk · Zygisk Next | RKP: Google"'
+echo "off too-many 0 0" > "$ST/mfr_state"
+chk "kernel path off: Zygisk" 'card | grep -q "Active — Zygisk · Zygisk Next | RKP: Google"'
+echo "on ok 12 0" > "$ST/mfr_state"
+chk "zygote restarted since the sync: Zygisk until the keeper syncs again" 'card 9999 | grep -q "Active — Zygisk · Zygisk Next"'
+: > "$PM"
+chk "object not loaded: Zygisk" 'card | grep -q "Active — Zygisk · Zygisk Next"'
+chk "the kernel path refreshes the card when it turns on or off" 'awk "/^mfr_state\\(\\)/,/^}/" module/rkpvb_lkm.sh | grep -q -- "--refresh-desc"'
+chk "unloading turns the kernel path off (so the card follows)" 'awk "/^cmd_unload\\(\\)/,/^}/" module/rkpvb_lkm.sh | grep -q "mfr_state off unloaded"'
 chk "Zygisk back: status says LKM_ONLY=0" 'run --status | grep -qx "LKM_ONLY=0"'
 
 # --- the installer: no Zygisk needs the probe to pass, Zygisk clears the flag; uninstall removes both files
