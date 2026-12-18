@@ -3,6 +3,21 @@
 Updated 2026-12-18. For whoever picks this module up next: where things stand, what is not
 checked yet, and how to work here. Keep it current at each milestone.
 
+## Do first (asked 2026-12-18): tidy /data/adb
+
+Najip: "Folder of rkp mfr auto match is a mess. Fix it." The module keeps about 50 loose files
+(`/data/adb/rkp_mfr_auto.*`) and 5 folders (`rkp_mfr_auto_backup`, `_bg`, `_export`, `_lkm`, `_tmp`)
+directly in /data/adb. Plan:
+1. One folder, `/data/adb/rkp_mfr_auto/` (0700), with subfolders (state/, lkm/, backup/, bg/,
+   export/, tmp/, logs/); one path constant per file in a shared shell include and in the WebUI, no
+   hard-coded paths left (`grep -rn '/data/adb/rkp_mfr_auto' module`).
+2. Migration on install and at boot: move each old file to its new place if the new one is absent,
+   then delete the old one; safe to run twice; logged. Uninstall removes the folder.
+3. Keep the other end in step: the OhMyKeymint WebUI addon reads RKP's boot-state files
+   (Keybox and Targets tabs); update it in the same change, reading both old and new paths for one
+   release. Also check tools/custom-lkm and the docs.
+4. Tests (tests/*.sh) for the migration; WebUI harness paths; then a canary and a phone check.
+
 ## Where things are
 
 - **main**: newest full release `v0.4.8`. Canaries are published from pushes to main.
