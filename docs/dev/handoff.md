@@ -64,7 +64,7 @@ checked yet, and how to work here. Keep it current at each milestone.
   `gpg.format openpgp`, `commit.gpgsign true` and the signing key; a machine default of SSH signing
   shows Unverified. Check with
   `gh api repos/Najip/RKP-Mfr-Auto-Match/commits/<sha> --jq .commit.verification.verified`.
-  No AI or Claude marks anywhere. Short subject line, short body.
+  Only the author's name: no co-author lines or tool footers. Short subject line, short body.
 - **Order**: tasks are done in the order they were asked.
 - **Pairs with** the OhMyKeymint WebUI addon (Najip/OhMyKeymint-webui-addon): its Keybox tab shows this
   module's boot state and its Targets tab shares the per-app boot-state list.
