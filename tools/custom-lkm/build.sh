@@ -234,7 +234,11 @@ setup_toolchain() {
   # No 32-bit (compat) vDSO: a module never needs it, and a compiler newer than the tree's fails on it. Left unset,
   # CROSS_COMPILE_ARM32 / CROSS_COMPILE_COMPAT make the kernel skip it with a warning; MAKE_ARGS can still set them.
   # Vendor trees add -Werror; a newer compiler than theirs must not fail on their own warnings.
-  MAKEV+=("KCFLAGS=-Wno-error")
+  # No stack protector in the module: the object must not need __stack_chk_guard / __stack_chk_fail from the kernel.
+  # The phone's config has CONFIG_STACKPROTECTOR_STRONG=y, so the module would otherwise be compiled with it; on a
+  # kernel that does not export those two symbols, "Load now" then fails with "Unknown symbol __stack_chk_guard".
+  # KCFLAGS comes after the kernel's own stack-protector flag, so this one wins.
+  MAKEV+=("KCFLAGS=-Wno-error -fno-stack-protector")
   # MAKE_ARGS: extra NAME=value variables some trees need (Samsung: ANDROID_MAJOR_VERSION=..., PLATFORM_VERSION=...)
   check_make_args
   local words=()
@@ -372,6 +376,16 @@ check_module() {
   [[ "$vm" == "$RELEASE "* ]] || die "the object's vermagic '$vm' does not start with '$RELEASE'"
   [[ -z "$name" || "$name" == rkpvb ]] || die "the object is named '$name', not rkpvb"
   VERMAGIC=$vm
+  # Undefined symbols the kernel must provide: list them, and refuse the two stack-protector ones.
+  local nm_bin und
+  for nm_bin in llvm-nm aarch64-linux-gnu-nm nm; do command -v "$nm_bin" >/dev/null && break; done
+  und=$("$nm_bin" -u "$MOD/rkpvb.ko" 2>/dev/null | awk '{print $NF}' | sort -u || true)
+  if [[ -n "$und" ]]; then
+    echo "undefined symbols the kernel must export:"; printf '  %s\n' $und
+    if printf '%s\n' "$und" | grep -qE '^__stack_chk_(guard|fail)$'; then
+      die "the object still needs __stack_chk_guard/__stack_chk_fail (stack protector on); the running kernel may not export them"
+    fi
+  fi
   if [[ -n "$DONOR_VERMAGIC" && "${DONOR_VERMAGIC#* }" != "${vm#* }" ]]; then
     warn "This kernel's own modules say '${DONOR_VERMAGIC#* }' after the release, this object '${vm#* }': the module loader patches the vermagic, but the difference means the config is not the phone's."
   fi
