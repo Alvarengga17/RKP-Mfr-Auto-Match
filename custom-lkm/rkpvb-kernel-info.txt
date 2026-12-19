@@ -1,10 +1,10 @@
 # RKP-Mfr-Auto-Match: this phone's kernel, for building your own rkpvb.ko (docs/custom-lkm.md).
 # Upload this file to the custom-lkm folder of your fork. No serial number, IMEI or account is in it.
 RKPVB_DUMP=1
-DATE=2026-12-18T20:23:32+0700
+DATE=2026-12-19T09:26:27+0700
 MODULE=v0.4.9-canary-12d325e
-RELEASE=4.19.325-g83271118
-VERSION=Linux version 4.19.325-perf-cip136-st20 (root@01e94398c33a) (Proton clang version 13.0.0 (https://github.com/llvm/llvm-project b4fd512c36ca344a3ff69350219e8b0a67e9472a), LLD 13.0.0 (https://github.com/llvm/llvm-project b4fd512c36ca344a3ff69350219e8b0a67e9472a)) #1 SMP PREEMPT Fri Dec 18 04:59:39 PST 2026
+RELEASE=4.19.325-g15959761
+VERSION=Linux version 4.19.325-perf-cip136-st20 (root@16a743b5a531) (Proton clang version 13.0.0 (https://github.com/llvm/llvm-project b4fd512c36ca344a3ff69350219e8b0a67e9472a), LLD 13.0.0 (https://github.com/llvm/llvm-project b4fd512c36ca344a3ff69350219e8b0a67e9472a)) #1 SMP PREEMPT Fri Dec 18 17:57:53 PST 2026
 MACHINE=aarch64
 KMI=
 BUILTIN=no
