@@ -51,6 +51,7 @@ load_settings() {
   KERNEL_DIR=${IN_KERNEL_DIR:-$(cval KERNEL_DIR)}
   DEFCONFIG=${IN_DEFCONFIG:-$(cval DEFCONFIG)}
   MAKE_ARGS=${IN_MAKE_ARGS:-$(cval MAKE_ARGS)}
+  CONFIG_OVERRIDES=${IN_CONFIG_OVERRIDES:-$(cval CONFIG_OVERRIDES)}
   TOOLCHAIN=${IN_TOOLCHAIN:-$(cval TOOLCHAIN)}; TOOLCHAIN=${TOOLCHAIN:-auto}
 }
 
@@ -87,6 +88,30 @@ check_make_args() {
   done
 }
 
+# CONFIG_OVERRIDES: NAME=y or NAME=n words (CONFIG_NAME=y / CONFIG_NAME=n) applied to the phone's config before it is
+# resolved. For when the phone's /proc/config.gz does not describe the kernel that really runs (the struct layouts the
+# object reads follow the config). Nothing else is accepted: no values, quotes or shell characters.
+check_config_overrides() {
+  local w words=()
+  read -r -a words <<< "$CONFIG_OVERRIDES"
+  for w in "${words[@]}"; do
+    [[ "$w" =~ ^CONFIG_[A-Z0-9_]+=[yn]$ ]] || die "CONFIG_OVERRIDES takes CONFIG_NAME=y or CONFIG_NAME=n words only (got '$w')"
+  done
+}
+
+apply_config_overrides() {
+  local w n v words=()
+  [[ -n "$CONFIG_OVERRIDES" ]] || return 0
+  check_config_overrides
+  read -r -a words <<< "$CONFIG_OVERRIDES"
+  for w in "${words[@]}"; do
+    n=${w%%=*}; v=${w#*=}
+    sed -i -E "/^(# )?$n(=| is not set)/d" "$O/.config"
+    if [[ $v == y ]]; then echo "$n=y" >> "$O/.config"; else echo "# $n is not set" >> "$O/.config"; fi
+    note "config override: $n=$v (not what the phone's /proc/config.gz says)"
+  done
+}
+
 # Why a kernel cannot take any module like this one; the phone wrote these.
 explain_blocker() {
   case "$1" in
@@ -117,6 +142,7 @@ cmd_plan() {
     die "This kernel has no /proc/config.gz, so set DEFCONFIG in custom-lkm/build.conf (the defconfig your kernel is built from)."
   fi
   check_make_args
+  check_config_overrides
   pick_toolchain
   echo "READY=1"
   echo "RELEASE=$RELEASE"
@@ -331,6 +357,7 @@ run_kconfig() {
 }
 
 build_config() {
+  local w
   O="$WORK/obj"; rm -rf "$O"; mkdir -p "$O"
   if [[ "$(dval CONFIG)" == gzip-base64 ]]; then
     sed -n '/^-----BEGIN CONFIG-----$/,/^-----END CONFIG-----$/p' "$DUMP" | sed '1d;$d' | tr -d '\r' | base64 -d | gunzip > "$O/.config" \
@@ -341,6 +368,7 @@ build_config() {
     run_kconfig "$DEFCONFIG" || die "make $DEFCONFIG failed"
     CONFIG_FROM="$DEFCONFIG"
   fi
+  apply_config_overrides
   run_kconfig olddefconfig || make -s -C "$KSRC" O="$O" "${MAKEV[@]}" oldconfig </dev/null >/dev/null 2>&1 || true
   # Options the toolchain here could not keep (olddefconfig drops what a compiler cannot do): any that shape
   # task_struct or the calling convention can make the object refuse to load (layout check) or misbehave.
@@ -348,6 +376,7 @@ build_config() {
     CONFIG_CHANGED=$(diff <(grep -E '^CONFIG_[A-Z0-9_]+=' "$WORK/config.phone" | grep -vE '^CONFIG_(CC_|CLANG_|GCC_|LD_|AS_|LLD_|TOOLS_|PAHOLE_|RUSTC_|RUST|PLUGIN_|KASAN_STACK)' | sort) \
                          <(grep -E '^CONFIG_[A-Z0-9_]+=' "$O/.config" | grep -vE '^CONFIG_(CC_|CLANG_|GCC_|LD_|AS_|LLD_|TOOLS_|PAHOLE_|RUSTC_|RUST|PLUGIN_|KASAN_STACK)' | sort) \
                     | sed -n 's/^< //p' | head -n 40 || true)
+    for w in $CONFIG_OVERRIDES; do CONFIG_CHANGED=$(printf '%s\n' "$CONFIG_CHANGED" | grep -v "^${w%%=*}=" || true); done
     if [[ -n "$CONFIG_CHANGED" ]]; then
       warn "Some of the phone's config did not survive this toolchain (first ones: $(echo "$CONFIG_CHANGED" | head -n 5 | tr '\n' ' ')). If the object does not load, set TOOLCHAIN to the exact clang revision."
     fi
@@ -360,7 +389,11 @@ build_module() {
   printf '#define UTS_RELEASE "%s"\n' "$RELEASE" > "$O/include/generated/utsrelease.h"
   printf '%s\n' "$RELEASE" > "$O/include/config/kernel.release"
   MOD="$WORK/mod"; rm -rf "$MOD"; cp -r "$ROOT/lkm/kernel" "$MOD"
-  make -C "$KSRC" O="$O" "${MAKEV[@]}" M="$MOD" -j"$(nproc)" modules 2>&1 | grep -vE 'WARNING: modpost: .* undefined!|Module.symvers is missing|unresolved symbol warnings|may not have dependencies|suppressed [0-9]+ unresolved' || true
+  # CC_FLAGS_SCS= (on the command line, so it beats the Makefile): the object is compiled WITHOUT shadow-call-stack
+  # instrumentation. With it, the object's first instruction is "str x30, [x18], #8"; on a kernel that does not run a
+  # shadow call stack, x18 is not a stack pointer and that store crashes the phone the moment the object loads.
+  # -ffixed-x18 (from the phone's config, when SCS is on there) stays, so the object never touches x18 either way.
+  make -C "$KSRC" O="$O" "${MAKEV[@]}" CC_FLAGS_SCS= M="$MOD" -j"$(nproc)" modules 2>&1 | grep -vE 'WARNING: modpost: .* undefined!|Module.symvers is missing|unresolved symbol warnings|may not have dependencies|suppressed [0-9]+ unresolved' || true
   [[ -f "$MOD/rkpvb.ko" ]] || die "the module did not build (see the log above)"
   $STRIP_BIN --strip-debug "$MOD/rkpvb.ko" 2>/dev/null || true
 }
@@ -386,6 +419,18 @@ check_module() {
       die "the object still needs __stack_chk_guard/__stack_chk_fail (stack protector on); the running kernel may not export them"
     fi
   fi
+  # No shadow-call-stack push/pop in the object: the instructions that use x18 as a stack pointer.
+  local od
+  for od in llvm-objdump aarch64-linux-gnu-objdump objdump; do command -v "$od" >/dev/null && break; done
+  if "$od" -d "$MOD/rkpvb.ko" > "$WORK/rkpvb.dis" 2>/dev/null && grep -q 'x30' "$WORK/rkpvb.dis"; then
+    if grep -qE 'x30, \[x18|x30, \[x18, #-' "$WORK/rkpvb.dis"; then
+      die "the object still pushes to the shadow call stack (x18): it would crash a kernel that does not run SCS"
+    fi
+    SCS_CHECK="no shadow-call-stack instructions in the object (checked with $od)"
+  else
+    warn "could not disassemble the object to check for shadow-call-stack instructions"
+    SCS_CHECK="shadow-call-stack check skipped (no arm64 disassembler)"
+  fi
   if [[ -n "$DONOR_VERMAGIC" && "${DONOR_VERMAGIC#* }" != "${vm#* }" ]]; then
     warn "This kernel's own modules say '${DONOR_VERMAGIC#* }' after the release, this object '${vm#* }': the module loader patches the vermagic, but the difference means the config is not the phone's."
   fi
@@ -399,6 +444,8 @@ write_output() {
     echo "vermagic: $VERMAGIC"
     echo "source: $KERNEL_SOURCE${KERNEL_REF:+ @ $KERNEL_REF}${KERNEL_DIR:+ ($KERNEL_DIR)}, Linux $SRC_VER"
     echo "config: $CONFIG_FROM"
+    echo "layout: CONFIG_SHADOW_CALL_STACK=$(grep -qx 'CONFIG_SHADOW_CALL_STACK=y' "$O/.config" && echo y || echo n)${CONFIG_OVERRIDES:+ (overrides: $CONFIG_OVERRIDES)}"
+    echo "scs: $SCS_CHECK"
     echo "toolchain: $TOOLCHAIN_USED"
     ((${#KCONFIG_STUBS[@]})) && echo "kconfig stubs: ${KCONFIG_STUBS[*]}"
     echo "module source: $(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo '?')"
