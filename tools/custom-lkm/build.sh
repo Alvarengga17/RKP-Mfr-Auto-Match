@@ -108,7 +108,19 @@ apply_config_overrides() {
     n=${w%%=*}; v=${w#*=}
     sed -i -E "/^(# )?$n(=| is not set)/d" "$O/.config"
     if [[ $v == y ]]; then echo "$n=y" >> "$O/.config"; else echo "# $n is not set" >> "$O/.config"; fi
-    note "config override: $n=$v (not what the phone's /proc/config.gz says)"
+    note "config override: $n=$v (not what the base config says)"
+  done
+}
+
+# olddefconfig may silently undo an override (a dependency it cannot meet): the object would then have the wrong layout.
+verify_config_overrides() {
+  local w n v words=()
+  [[ -n "$CONFIG_OVERRIDES" ]] || return 0
+  read -r -a words <<< "$CONFIG_OVERRIDES"
+  for w in "${words[@]}"; do
+    n=${w%%=*}; v=${w#*=}
+    if [[ $v == y ]]; then grep -qx "$n=y" "$O/.config" || die "override $n=y did not survive olddefconfig"
+    else ! grep -qx "$n=y" "$O/.config" || die "override $n=n did not survive olddefconfig"; fi
   done
 }
 
@@ -359,7 +371,9 @@ run_kconfig() {
 build_config() {
   local w
   O="$WORK/obj"; rm -rf "$O"; mkdir -p "$O"
-  if [[ "$(dval CONFIG)" == gzip-base64 ]]; then
+  # A DEFCONFIG set in build.conf wins over the phone's /proc/config.gz: on some kernels config.gz is a stock copy that is
+  # not the config the running kernel was built from (here it is a hard-coded copy of the stock defconfig).
+  if [[ -z "$DEFCONFIG" && "$(dval CONFIG)" == gzip-base64 ]]; then
     sed -n '/^-----BEGIN CONFIG-----$/,/^-----END CONFIG-----$/p' "$DUMP" | sed '1d;$d' | tr -d '\r' | base64 -d | gunzip > "$O/.config" \
       || die "the config in the dump is damaged: dump it again"
     cp "$O/.config" "$WORK/config.phone"
@@ -370,6 +384,7 @@ build_config() {
   fi
   apply_config_overrides
   run_kconfig olddefconfig || make -s -C "$KSRC" O="$O" "${MAKEV[@]}" oldconfig </dev/null >/dev/null 2>&1 || true
+  verify_config_overrides
   # Options the toolchain here could not keep (olddefconfig drops what a compiler cannot do): any that shape
   # task_struct or the calling convention can make the object refuse to load (layout check) or misbehave.
   if [[ -f "$WORK/config.phone" ]]; then
@@ -444,7 +459,7 @@ write_output() {
     echo "vermagic: $VERMAGIC"
     echo "source: $KERNEL_SOURCE${KERNEL_REF:+ @ $KERNEL_REF}${KERNEL_DIR:+ ($KERNEL_DIR)}, Linux $SRC_VER"
     echo "config: $CONFIG_FROM"
-    echo "layout: CONFIG_SHADOW_CALL_STACK=$(grep -qx 'CONFIG_SHADOW_CALL_STACK=y' "$O/.config" && echo y || echo n)${CONFIG_OVERRIDES:+ (overrides: $CONFIG_OVERRIDES)}"
+    echo "layout: CONFIG_SHADOW_CALL_STACK=$(grep -qx 'CONFIG_SHADOW_CALL_STACK=y' "$O/.config" && echo y || echo n) CONFIG_STACKPROTECTOR=$(grep -qx 'CONFIG_STACKPROTECTOR=y' "$O/.config" && echo y || echo n) CONFIG_THREAD_INFO_IN_TASK=$(grep -qx 'CONFIG_THREAD_INFO_IN_TASK=y' "$O/.config" && echo y || echo n)${CONFIG_OVERRIDES:+ (overrides: $CONFIG_OVERRIDES)}"
     echo "scs: $SCS_CHECK"
     echo "toolchain: $TOOLCHAIN_USED"
     ((${#KCONFIG_STUBS[@]})) && echo "kconfig stubs: ${KCONFIG_STUBS[*]}"
