@@ -13,13 +13,13 @@
 
 每一步都有提示确认，“诊断”标签页顶部会注明该选项保留到何时。
 
-它保存在 `/data/adb/rkp_mfr_auto.dev`（仅 root 可读），只有一行：`until=<纪元秒>` 或 `until=forever`。
+它保存在 `/data/adb/rkp_mfr_auto/state/dev`（仅 root 可读），只有一行：`until=<纪元秒>` 或 `until=forever`。
 `post-fs-data.sh --status` 以 `DEV_OPTION=1` 和 `DEV_UNTIL=` 报告，并在 7 天到期或该行不是这两种形式时删除该文件。
 卸载模块会删除该文件。开启调试日志不会开启该选项。
 
 ## 显示的内容
 
-**设置 > 调试日志：日志工具。** 日志查看、**导出日志**（仅 root 可读的副本，位于 `/data/adb/rkp_mfr_auto_export/`）、
+**设置 > 调试日志：日志工具。** 日志查看、**导出日志**（仅 root 可读的副本，位于 `/data/adb/rkp_mfr_auto/export/`）、
 **刷新**、**复制**、**清除** 和 **保存日志到 Download**。在开启调试日志之前，保存按钮为灰色；无需重启。它会写入
 `Download/rkp-mfr-auto-log-<日期>-<时间>.txt`，内容包括：打开 WebUI 和各项检查的耗时、完整诊断日志、上次开机日志、
 更新器输出、下载工具，以及开启调试日志之前手机上仍保留的信息（开机以来过滤后的 logcat、进程）。不含 keybox 内容。

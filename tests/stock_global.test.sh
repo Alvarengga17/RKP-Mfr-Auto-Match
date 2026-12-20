@@ -11,7 +11,7 @@ chk() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 
-CONF="$T/data/adb/rkp_mfr_auto.conf"
+CONF="$T/data/adb/rkp_mfr_auto/state/conf"
 MOD="$T/data/adb/modules/rkp_mfr_auto"
 S="$MOD/post-fs-data.sh"
 CALLS="$T/calls.log"
@@ -19,12 +19,13 @@ CALLS="$T/calls.log"
 phone() {  # phone MAKER MODEL [DEVICE]: a fresh phone, Zygisk Next, Oh My Keymint with an RKP keybox whose map[3] is Google
   MK="${1:-meizu}"; MD="${2:-MEIZU 20}"; DV="${3:-meizu20}"
   rm -rf "$T/data" "$T/dev" "$T/props" "$T/bin" "$CALLS"
-  mkdir -p "$T/data/adb/modules/oh_my_keymint" "$T/data/adb/modules/zygisksu" "$MOD" "$T/data/adb/ksu/bin" \
+  mkdir -p "$T/data/adb/modules/oh_my_keymint" "$T/data/adb/modules/zygisksu" "$MOD" "$T/data/adb/rkp_mfr_auto/state" "$T/data/adb/rkp_mfr_auto/logs" "$T/data/adb/ksu/bin" \
     "$T/data/misc/keystore/omk" "$T/dev" "$T/props" "$T/bin"
   printf 'id=oh_my_keymint\nname=Oh My Keymint\nversion=v1\n' > "$T/data/adb/modules/oh_my_keymint/module.prop"
   printf 'id=zygisksu\nname=Zygisk Next\nversion=v1\n' > "$T/data/adb/modules/zygisksu/module.prop"
   printf 'id=rkp_mfr_auto\nname=RKP-Mfr-Auto-Match\nversion=v1\ndescription=x\n' > "$MOD/module.prop"
   sed -e "s#/data/#$T/data/#g" -e "s#/dev/\\.rkp#$T/dev/.rkp#g" module/post-fs-data.sh > "$S"
+  sed -e "s#/data/#$T/data/#g" module/paths.sh > "${S%/*}/paths.sh"
   # the first certificate carries the RKP extension: its OID, then a CBOR map {1: "x", 3: "Google"}
   b64=$( { head -c 200 /dev/zero | tr '\0' 'A'
            printf '\006\012\053\006\001\004\001\326\171\002\001\036\004\014\242\001\141\170\003\146Google'
@@ -83,8 +84,8 @@ chk "Meizu 20: the vendor prop is left alone" '[ "$(prop ro.product.vendor.manuf
 chk "Meizu 20: the settings file tells the Zygisk part" 'grep -qx "STOCK_GLOBAL_MFR=1" "$CONF"'
 chk "Meizu 20: the module card says so" 'case "$(desc)" in *"Active"*"RKP: Google"*"(system manufacturer stock)"*) true ;; *) false ;; esac'
 chk "Meizu 20: the boot log says so" 'grep -q "system manufacturer kept stock" "$MOD/last.log"'
-chk "Meizu 20: the stock manufacturer is remembered for the Zygisk part" '[ "$(cat "$T/data/adb/rkp_mfr_auto.real_mfr")" = meizu ]'
-chk "Meizu 20: the keybox manufacturer is saved for the Zygisk part" '[ "$(cat "$T/data/adb/rkp_mfr_auto.mfr")" = Google ]'
+chk "Meizu 20: the stock manufacturer is remembered for the Zygisk part" '[ "$(cat "$T/data/adb/rkp_mfr_auto/state/real_mfr")" = meizu ]'
+chk "Meizu 20: the keybox manufacturer is saved for the Zygisk part" '[ "$(cat "$T/data/adb/rkp_mfr_auto/state/mfr")" = Google ]'
 st=$(run --status)
 chk "Meizu 20: status says STOCK_GLOBAL_MFR=1" 'printf "%s\n" "$st" | grep -qx "STOCK_GLOBAL_MFR=1"'
 chk "Meizu 20: the stock value is not reported as a mismatch" 'printf "%s\n" "$st" | grep -qx "PROP_MISMATCH="'
@@ -99,7 +100,7 @@ chk "Meizu 20: a changed manufacturer_for_attestation is still reported" 'run --
 # --- Meizu 20, updated without a reboot from a version that still wrote the prop
 phone meizu "MEIZU 20" meizu20
 echo Google > "$T/props/ro.product.manufacturer"                 # written at boot by the old version
-echo meizu > "$T/data/adb/rkp_mfr_auto.real_mfr"                 # which also saved the phone's own value
+echo meizu > "$T/data/adb/rkp_mfr_auto/state/real_mfr"                 # which also saved the phone's own value
 printf 'SPOOF_VENDOR_MFR=0\nSTOCK_GLOBAL_MFR=0\nDEBUG_LOG=1\n' > "$CONF"
 run --status >/dev/null
 chk "update: a status run changes nothing" 'grep -qx "STOCK_GLOBAL_MFR=0" "$CONF" && [ "$(prop ro.product.manufacturer)" = Google ] && [ ! -s "$CALLS" ]'
@@ -107,10 +108,10 @@ run --hot-apply >/dev/null
 chk "update: the phone's own value is put back at once" '[ "$(prop ro.product.manufacturer)" = meizu ]'
 chk "update: the settings file is put right" 'grep -qx "STOCK_GLOBAL_MFR=1" "$CONF"'
 chk "update: the debug choice is kept" 'grep -qx "DEBUG_LOG=1" "$CONF"'
-chk "update: a reboot is asked for" '[ -e "$T/data/adb/rkp_mfr_auto.reboot" ] && desc | grep -q "Needs reboot"'
+chk "update: a reboot is asked for" '[ -e "$T/data/adb/rkp_mfr_auto/state/reboot" ] && desc | grep -q "Needs reboot"'
 run
 chk "update: after the reboot the card is back to Active" 'case "$(desc)" in *"Active"*"(system manufacturer stock)"*) true ;; *) false ;; esac'
-chk "update: and the reboot request is gone" '[ ! -e "$T/data/adb/rkp_mfr_auto.reboot" ]'
+chk "update: and the reboot request is gone" '[ ! -e "$T/data/adb/rkp_mfr_auto/state/reboot" ]'
 
 # --- which phones: the Meizu 20 family only, whatever the letter case, found by model or by device name
 for m in "MEIZU 20" "MEIZU 20 Pro" "MEIZU 20 INFINITY" "meizu 20"; do
@@ -219,7 +220,7 @@ run
 chk "Meizu 20, file says 0: boot puts 1 back" 'grep -qx "STOCK_GLOBAL_MFR=1" "$CONF" && ! wrote ro.product.manufacturer'
 
 # --- advanced per-app opt-in: the marker file forces STOCK_GLOBAL_MFR=1 on any phone (no WebUI toggle)
-PERAPP="$T/data/adb/rkp_mfr_auto.per_app"
+PERAPP="$T/data/adb/rkp_mfr_auto/state/per_app"
 phone Xiaomi "2407FPN8EG" degas
 : > "$PERAPP"
 run
@@ -233,7 +234,7 @@ chk "per-app marker gone: boot returns to the global default" 'grep -qx "STOCK_G
 
 # --- installer: an update carries the value over and still resets the old vendor toggle
 sed -n '/^OLD_CONF=/,/^# Show the pending reboot/p' module/customize.sh | sed "s#/data/adb/#$T/data/adb/#g" > "$T/inst.sh"
-inst() { ( ui_print() { echo "$*"; }; REBOOT_FLAG="$T/data/adb/rkp_mfr_auto.reboot"; . "$T/inst.sh"; echo "NEED_REBOOT=$NEED_REBOOT" ); }
+inst() { ( ui_print() { echo "$*"; }; RKP_ADB="$T/data/adb"; . module/paths.sh; REBOOT_FLAG="$T/data/adb/rkp_mfr_auto/state/reboot"; . "$T/inst.sh"; echo "NEED_REBOOT=$NEED_REBOOT" ); }
 phone
 printf 'SPOOF_VENDOR_MFR=0\nSTOCK_GLOBAL_MFR=1\nDEBUG_LOG=1\n' > "$CONF"
 out=$(inst)
@@ -247,7 +248,7 @@ chk "installer: a 0 stays 0" 'grep -qx "STOCK_GLOBAL_MFR=0" "$CONF"'
 chk "installer: that asks for a reboot" 'printf "%s\n" "$out" | grep -qx "NEED_REBOOT=1"'
 
 # --- the developer option of the WebUI: a flag file with an end time, reported by --status
-DEVF="$T/data/adb/rkp_mfr_auto.dev"
+DEVF="$T/data/adb/rkp_mfr_auto/state/dev"
 phone Xiaomi "2407FPN8EG" degas
 chk "dev: off without the flag" 'run --status | grep -qx "DEV_OPTION=0"'
 now=$(date +%s)
@@ -268,7 +269,7 @@ for v in "" "until=" "until=soon" "until=12x" "forever" 'until=$(id)'; do
 done
 printf 'until=%s\r\n' "$((now + 7 * 86400))" > "$DEVF"
 chk "dev: CRLF flag file still parses cleanly" 'run --status | grep -qx "DEV_OPTION=1"'
-chk "dev: uninstall removes the flag and runtime state" 'grep -q "/data/adb/rkp_mfr_auto.dev" module/uninstall.sh && grep -q "/data/adb/rkp_mfr_auto.strongbox_ack" module/uninstall.sh && grep -q "/data/adb/rkp_mfr_auto.cross" module/uninstall.sh'
+chk "dev: uninstall removes the flag and runtime state" 'grep -q "rkp_remove_all" module/uninstall.sh'
 
 # --- omk_control (WebUI addon) must not count as a second keystore module (no false multi_module warning)
 phone Xiaomi "2407FPN8EG" degas
@@ -297,17 +298,17 @@ phone Xiaomi "2407FPN8EG" degas
 touch "$T/dev/.rkp_mfr_auto_boot_dbg" "$T/dev/.rkp_mfr_auto_idle_idx"
 run
 chk "boot: no /dev/.rkp_mfr_auto_* files remain" '[ ! -e "$T/dev/.rkp_mfr_auto_boot_dbg" ] && [ ! -e "$T/dev/.rkp_mfr_auto_idle_idx" ]'
-chk "boot: boot_dbg stored under /data/adb" '[ -f "$T/data/adb/rkp_mfr_auto.boot_dbg" ] && [ ! -e "$T/data/adb/rkp_mfr_auto.hot_applied" ]'
+chk "boot: boot_dbg stored under /data/adb" '[ -f "$T/data/adb/rkp_mfr_auto/state/boot_dbg" ] && [ ! -e "$T/data/adb/rkp_mfr_auto/state/hot_applied" ]'
 echo Other > "$T/props/ro.product.manufacturer"
 run --hot-apply >/dev/null
-chk "hot-apply: marks hot_applied when prop changes after boot" '[ -f "$T/data/adb/rkp_mfr_auto.hot_applied" ]'
+chk "hot-apply: marks hot_applied when prop changes after boot" '[ -f "$T/data/adb/rkp_mfr_auto/state/hot_applied" ]'
 run
-chk "boot: clears hot_applied marker" '[ ! -e "$T/data/adb/rkp_mfr_auto.hot_applied" ]'
+chk "boot: clears hot_applied marker" '[ ! -e "$T/data/adb/rkp_mfr_auto/state/hot_applied" ]'
 
 # --- brand and Android version: Samsung keeps its own value from Android 17 (where the crash is reported and Duck gets
 # the per-process override); below that the prop is changed for the whole phone, as up to v0.4.5
-STAMP="$T/data/adb/rkp_mfr_auto.global_since"
-MARK="$T/data/adb/rkp_mfr_auto.cam_crash"
+STAMP="$T/data/adb/rkp_mfr_auto/state/global_since"
+MARK="$T/data/adb/rkp_mfr_auto/state/cam_crash"
 TS="$T/data/tombstones"
 phone samsung "SM-S928B" e3q
 echo 36 > "$T/props/ro.build.version.sdk"
@@ -359,7 +360,7 @@ chk "safety net: a Samsung camera service crash marks the phone" '[ "$(run --cam
 run --hot-apply >/dev/null
 chk "safety net: the hot apply puts the phone's own value back" '[ "$(prop ro.product.manufacturer)" = samsung ]'
 chk "safety net: the Zygisk part is told (stock mode in the settings file)" 'grep -qx "STOCK_GLOBAL_MFR=1" "$CONF"'
-chk "safety net: a reboot is asked" '[ -f "$T/data/adb/rkp_mfr_auto.reboot" ]'
+chk "safety net: a reboot is asked" '[ -f "$T/data/adb/rkp_mfr_auto/state/reboot" ]'
 chk "safety net: the stamp is gone (no more counting)" '[ ! -e "$STAMP" ]'
 chk "safety net: status gives the reason" 'run --status | grep -q "^STOCK_REASON=camera crash seen (/vendor/bin/hw/vendor.samsung.hardware.camera.provider-service_64)"'
 run

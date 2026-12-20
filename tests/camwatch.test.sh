@@ -13,19 +13,20 @@ trap 'for p in $PIDS; do kill $p 2>/dev/null; done; rm -rf "$T"' EXIT
 
 setup() {  # setup with-inotifyd|without
   rm -rf "$T/data" "$T/mod" "$T/bin"
-  mkdir -p "$T/data/adb/ksu/bin" "$T/data/tombstones" "$T/mod" "$T/bin"
-  printf 'SPOOF_VENDOR_MFR=0\nSTOCK_GLOBAL_MFR=0\nDEBUG_LOG=0\n' > "$T/data/adb/rkp_mfr_auto.conf"
-  touch -d "2026-01-01 00:00:00" "$T/data/adb/rkp_mfr_auto.global_since"
+  mkdir -p "$T/data/adb/rkp_mfr_auto/state" "$T/data/adb/rkp_mfr_auto/logs" "$T/data/adb/ksu/bin" "$T/data/tombstones" "$T/mod" "$T/bin"
+  printf 'SPOOF_VENDOR_MFR=0\nSTOCK_GLOBAL_MFR=0\nDEBUG_LOG=0\n' > "$T/data/adb/rkp_mfr_auto/state/conf"
+  touch -d "2026-01-01 00:00:00" "$T/data/adb/rkp_mfr_auto/state/global_since"
   sed -e "s#/data/#$T/data/#g" -e "s#sleep 30#sleep 1#; s#^sleep 3\$#sleep 0#" module/service.sh > "$T/mod/service.sh"
+  sed -e "s#/data/#$T/data/#g" module/paths.sh > "$T/mod/paths.sh"
   # stand-in post-fs-data.sh: --cam-check marks on any dump naming a camera provider, like the real one
   cat > "$T/mod/post-fs-data.sh" <<EOF
 echo "\$*" >> "$T/calls"
 case "\$1" in
   --cam-check)
     if grep -l "camera.provider" "$T/data/tombstones"/tombstone_* 2>/dev/null | grep -qv '\.pb\$'; then
-      echo x > "$T/data/adb/rkp_mfr_auto.cam_crash"; echo CAM_CRASH=1
+      echo x > "$T/data/adb/rkp_mfr_auto/state/cam_crash"; echo CAM_CRASH=1
     else echo CAM_CRASH=0; fi ;;
-  --hot-apply) sed -i 's/STOCK_GLOBAL_MFR=0/STOCK_GLOBAL_MFR=1/' "$T/data/adb/rkp_mfr_auto.conf" ;;
+  --hot-apply) sed -i 's/STOCK_GLOBAL_MFR=0/STOCK_GLOBAL_MFR=1/' "$T/data/adb/rkp_mfr_auto/state/conf" ;;
 esac
 EOF
   printf '#!/bin/sh\n[ "$1" = sys.boot_completed ] && echo 1\nexit 0\n' > "$T/bin/getprop"
@@ -64,16 +65,16 @@ for mode in with-inotifyd without; do
   chk "[$mode] a camera crash switches the phone (hot apply)" 'waitfor "grep -q -- --hot-apply \"$T/calls\"" 10'
   chk "[$mode] the watcher ends after that" 'waitfor "! alive" 6'
   chk "[$mode] no helper left running" '! pgrep -f "inotifywait.*$T" >/dev/null 2>&1'
-  chk "[$mode] nothing left in the temp folder" '[ -z "$(ls -A "$T/data/adb/rkp_mfr_auto_tmp" 2>/dev/null)" ]'
+  chk "[$mode] nothing left in the temp folder" '[ -z "$(ls -A "$T/data/adb/rkp_mfr_auto/tmp" 2>/dev/null)" ]'
 done
 
 # no watcher when there is nothing to watch for
 setup without
-rm -f "$T/data/adb/rkp_mfr_auto.global_since"
+rm -f "$T/data/adb/rkp_mfr_auto/state/global_since"
 start
 chk "no stamp (the prop is not changed): service.sh ends at once" 'waitfor "! alive" 3'
 setup without
-echo x > "$T/data/adb/rkp_mfr_auto.cam_crash"
+echo x > "$T/data/adb/rkp_mfr_auto/state/cam_crash"
 start
 chk "already marked: service.sh ends at once" 'waitfor "! alive" 3'
 

@@ -6,7 +6,7 @@
 #   - every plain vX.Y.Z tag (a full release made by the workflows), and
 #   - the version in update.json (the release the module managers offer; a suffix such as -hotfix.2 counts as its X.Y.Z).
 #
-# So after v0.4.4 is released, the next canary is v0.4.5-canary-<commit>, the next pre-release v0.4.5-pre.1 and the
+# So after v0.4.4 is released, the next canary is v0.4.5-canary-<build>, the next pre-release v0.4.5-pre.1 and the
 # next release v0.4.5, without anyone editing module.prop. The rule this replaces walked up from module.prop one
 # number at a time and stopped at the first one that had no plain tag; one release published under another name
 # (v0.4.2-hotfix) was enough to leave every later canary behind the release.

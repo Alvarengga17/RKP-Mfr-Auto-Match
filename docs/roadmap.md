@@ -30,7 +30,11 @@ Optional helper based on the idea from dlagia's `omk-keybox-sync.sh` (keybox swa
 
 Native-only module using the Zygisk Next API (`zn_module`) for Zygisk Next, NyaZygisk and ZNNext. Idea is to hook property reads only in the processes that need it (keystore2 / attestation) so global props stay stock. Auto-enabled when a ZN-capable backend is detected, normal Zygisk stays as fallback. Needs a lot of testing, and it won't help if the detector compares the RKP cert directly against props inside its own process.
 
-## 6. Keep up with detector changes (ongoing)
+## 6. Kernel object (in testing)
+
+A kernel object per GKI KMI, loaded hot, that works with CPU hardware breakpoints in the apps it serves: the green boot state for Duck Detector and picked apps, and the per-app manufacturer without Zygisk (LKM mode, with Zygisk as the fallback for what the kernel cannot do). Custom GKI kernels can pick their KMI or make an object from the boot image; non-GKI kernels can build their own in a fork. Details: [How it works](how-it-works.md#kernel-object-and-lkm-mode).
+
+## 7. Keep up with detector changes (ongoing)
 
 Duck Detector already has an RKP manufacturer check. Google could tighten RKP metadata checks later too. I'll adjust when something changes, the debug log helps a lot here.
 

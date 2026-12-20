@@ -5,16 +5,20 @@
 <h1 align="center">RKP 厂商自动匹配</h1>
 
 <p align="center">
-  <a href="https://github.com/Najip/RKP-Mfr-Auto-Match/releases"><img src="https://img.shields.io/github/v/release/Najip/RKP-Mfr-Auto-Match?include_prereleases&label=release" alt="release"></a>
+  <a href="https://github.com/Najip/RKP-Mfr-Auto-Match/releases/latest"><img src="https://img.shields.io/github/v/release/Najip/RKP-Mfr-Auto-Match?label=release&color=2ea043" alt="release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Najip/RKP-Mfr-Auto-Match" alt="license"></a>
   <img src="https://img.shields.io/badge/root-KernelSU%20%7C%20APatch%20%7C%20Magisk-3d85f8" alt="root">
 </p>
 
+<p align="center">
+  <a href="https://github.com/Najip/RKP-Mfr-Auto-Match/releases"><img src="https://img.shields.io/github/v/release/Najip/RKP-Mfr-Auto-Match?include_prereleases&filter=*-canary-*&label=canary&color=orange" alt="canary"></a>
+</p>
+
 <p align="center"><a href="README.md">English</a> | <a href="README.zh-CN.md">简体中文</a></p>
 
-用于 KSU / APatch / Magisk 的简单模块：根据当前生效的 RKP 密钥库自动匹配厂商属性。
+用于 KSU / APatch / Magisk 的模块：让应用看到的制造商与当前生效的 RKP 密钥库一致，优先使用自带的内核对象，Zygisk 作为后备。
 
-本模块不再硬编码 `nubia`（或公开 RKP 密钥库所属的其他 OEM），而是在开机时直接从你的密钥库模块**实际使用**的 `keybox.xml` 中读取 `map[3]`，通过 `resetprop` 应用，并由 Zygisk 处理 Pixel 相机和白名单应用的恢复。之后更换其他公开 RKP 密钥库时仍然有效。
+本模块在开机时直接从你的密钥库模块**实际使用**的 `keybox.xml` 中读取 `map[3]`，并把该制造商交给会检查它的应用。主要方式是本模块自带的 **内核对象（LKM）**：它在每个应用启动时设置其 `Build.MANUFACTURER`，并让所选应用看到 green 启动状态；它使用 CPU 硬件断点，内存中没有任何改动可供 hook 扫描发现。**Zygisk 作为后备**：用于内核对象无法加载的手机，以及内核做不到的少数工作。之后更换其他 RKP 密钥库时仍然有效。
 
 <table align="center">
   <tr>
@@ -25,9 +29,24 @@
 
 ## 快速开始
 
-1. 需要一个 Zygisk 提供者（ReZygisk、Zygisk Next、BreZygisk、NeoZygisk、Magisk Zygisk 等）和一个密钥库模块（首选原版 [Oh My Keymint](https://github.com/qwq233/OhMyKeymint)；也能检测 TrickyStore、TrickyStore OSS、TEESimulator 和 TEESimulator-RS）。
-2. 在 KSU / APatch / Magisk 中刷入 Releases 里的 zip。更新为热安装；只有模块卡片提示时才需要重启。
-3. 打开模块 WebUI 查看检测结果。如果你的密钥库不是 RKP，或手机本来就一致，模块不会改动任何内容。
+1. 需要一个密钥库模块（首选原版 [Oh My Keymint](https://github.com/qwq233/OhMyKeymint)；也能检测 TrickyStore、TrickyStore OSS、TEESimulator 和 TEESimulator-RS）。GKI 内核（`android12-5.10` 至 `android17-6.18`）可直接运行内核对象；Zygisk 提供者（ReZygisk、Zygisk Next、BreZygisk、NeoZygisk、Magisk Zygisk 等）作为后备，内核对象能加载时不是必需的。
+2. 在 KSU / APatch / Magisk 中刷入 Releases 里的 zip。没有 Zygisk 时，安装程序会加载内核对象并以 LKM 模式安装；若对象无法加载，安装会停止并告诉你。更新为热安装；只有模块卡片提示时才需要重启。
+3. 打开 WebUI。若已安装 Zygisk，请进入 **设置** 的内核补丁卡片，点击 **热加载**，成功后开启 **每次开机加载**。之后首页显示 **模式：LKM**。如果你的密钥库不是 RKP，或手机本来就一致，模块不会改动任何内容。
+
+## LKM 为主，Zygisk 为后备
+
+| 工作 | 内核对象（主要） | Zygisk（后备） |
+| --- | --- | --- |
+| 按应用的 `Build.MANUFACTURER`（检测器和 Google 应用得到 keybox 的，其余得到自己的） | 是，在每个应用启动时（**内核设置制造商**，默认开启） | 内核对象未加载时，或值比手机原值更长时 |
+| 为 Duck Detector 和你所选应用伪装 green 启动状态 | 是，仅内核 | 否 |
+| Pixel 相机修复、Android 17 检测器属性覆盖 | 否 | 是 |
+| 全机 `ro.product.manufacturer` | LKM 模式（无 Zygisk）下不修改 | 用 `resetprop` 设置，并把真实值还给应用 |
+
+首页的 **模式** 一行说明哪一方在工作及原因；LKM 模式下 Zygisk 一行显示 *使用 LKM，无需 Zygisk*。所有设置都在 **设置** 的卡片 **为所选应用伪装启动状态（内核）** 中：
+
+- **一个热加载 / 热卸载按钮**，无需重启。模块更新会保持已加载的对象（仅在有变化时换上新的；新的失败时保留旧的），**立即应用** 也会把新的密钥库状态交给已加载的对象。**每次开机加载** 有开机保护，故障对象不会导致 bootloop。[RKP-08](docs/zh-CN/troubleshooting.md#rkp-08)
+- **启动状态。** 当密钥库的 RKP 证书记录的启动状态不是 green 时，Duck Detector 和你开启的应用（应用页每个应用下方的 **启动状态** 开关）读到 `green`。已签名的证书本身从不改变。
+- **其他内核。** 自定义 GKI 内核可以手动选择 KMI，或使用 **从启动镜像制作**（已有可用对象时显示为灰色；勾选 **仍然制作并加载** 才可使用，新的无法加载时保留旧的）。非 GKI 内核可以在分支中[构建自己的对象](docs/zh-CN/custom-lkm.md)，或使用 Zygisk。
 
 遇到问题？在 WebUI 中打开 **设置 > 反馈问题**。如果某个密钥库引擎无法使用，也请反馈。
 
@@ -36,8 +55,8 @@
 | 页面 | 内容 |
 | --- | --- |
 | [密钥库模块](docs/zh-CN/keystore.md) | 支持的模块、密钥库位置、如何选定生效的密钥库 |
-| [工作原理](docs/zh-CN/how-it-works.md) | 属性、Zygisk 按应用恢复、白名单 / 黑名单模式、检测器应用、Oh My Keymint 认证 ID |
-| [安装](docs/zh-CN/install.md) | 安装、热安装、更新、卸载、dry-run |
+| [工作原理](docs/zh-CN/how-it-works.md) | 内核对象与 LKM 模式、Zygisk 后备、属性、白名单 / 黑名单模式、检测器应用、Oh My Keymint 认证 ID |
+| [安装](docs/zh-CN/install.md) | 安装、热安装、无 Zygisk 的 LKM 模式、更新、卸载、dry-run |
 | [WebUI](docs/zh-CN/webui.md) | 首页、应用、设置标签页 |
 | [说明](docs/zh-CN/notes.md) | Pixel 相机、严格的银行 / UPI 应用 |
 | [故障排查](docs/zh-CN/troubleshooting.md) | WebUI 中每个错误代码的含义与处理方法 |
@@ -77,6 +96,8 @@
 - [x] 跟随系统语言的英文 + 简体中文 WebUI
 - [x] 带预填字段的问题报告按钮
 - [x] WebUI 属性健康检查
+- [x] 通过内核对象为所选应用伪装启动状态（硬件断点，热加载）
+- [x] LKM 模式：内核设置制造商，内核对象可加载时无需 Zygisk 即可安装
 - [ ] 仅认证测试模式
 - [ ] 只读密钥库 / OMK 审计助手
 - [ ] Zygisk Next（ZN）API 模式

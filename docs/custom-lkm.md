@@ -10,8 +10,9 @@ You need: the phone (rooted, this module installed), a GitHub account, and the s
 
 A custom kernel built from a GKI branch can usually take the built-in object of its KMI; what stops it is that its name (`uname -r`) does not say the KMI, as in `5.10.236-Kokuban`, so the card shows *could not detect this kernel's KMI*. In the card, under **Kernel object**:
 
-- **KMI**: pick yours (`android13-5.10`, ...) instead of **Auto**, then **Load now**. The choice stays until you set it back to Auto.
+- **KMI**: pick yours (`android13-5.10`, ...) instead of **Auto**, then **Hot load**. The choice stays until you set it back to Auto.
 - **Make from the boot image**: pick the partition, the active slot first (`boot_a`, `init_boot_a`, ...), or **Image file…** to pick a boot image (or a kernel by itself, `Image`, `Image.gz`, `Image.lz4`) with the file picker, and **Make & load**. It reads the kernel there (init_boot holds none, so its slot's `boot` is read), takes the KMI from the kernel's name or from your choice above, gives the built-in object that kernel's exact vermagic and loads it, as KernelSU's LKM install does with its KMI and partition choice. Only the kernel that runs now can be used: the other slot's after an OTA is refused. The object is written again from the built-in one at every load, so module updates keep it current; after a kernel update the plain object is used until you make it again. **Remove mine** goes back to the built-in object.
+  The made object goes in first, under the boot guard as a Hot load, and only replaces the object a load uses once it is in: if it will not load, nothing changes and the object that was in stays. While an object is loaded this part is greyed out, since one already works; tick **Make & load anyway** to use it.
 
 The card shows these two only on a GKI kernel the module has an object for (its version, `5.10` to `6.18`). On any other kernel (`4.9` to `5.4`, or a version newer than the module) it shows the build-your-own options below instead; both sets stay hidden until the card has read which kind of kernel the phone runs.
 
@@ -58,11 +59,11 @@ Every commit in `custom-lkm` starts **Build my rkpvb.ko** (Actions tab). It can 
 
 ## 5. Install it on the phone
 
-When the run is green, open your fork's **Releases**, **custom-lkm**, and download `rkpvb.ko` on the phone (the link stays the same for every build: `https://github.com/<you>/RKP-Mfr-Auto-Match/releases/download/custom-lkm/rkpvb.ko`). Then in the card press **Install a file**, pick it, and press **Load now**.
+When the run is green, open your fork's **Releases**, **custom-lkm**, and download `rkpvb.ko` on the phone (the link stays the same for every build: `https://github.com/<you>/RKP-Mfr-Auto-Match/releases/download/custom-lkm/rkpvb.ko`). Then in the card press **Install a file**, pick it, and press **Hot load**.
 
-**Install a file** opens the module's own file picker (the one of the OMK WebUI addon: folders, sorting, search, the Download and Documents places), in the folder you used last, the first time in Download (`/sdcard/Download`, else wherever the phone keeps its download folder). It lists `.ko` files; **All files** shows the rest. The file you pick is checked that it is an arm64 kernel object named `rkpvb` built for exactly this kernel: its vermagic starts with this phone's `uname -r`, which the build sets from the dump. It keeps it in `/data/adb/rkp_mfr_auto_lkm/custom.ko`, where module updates leave it, and from then on **Load now** and **Load at every boot** use it instead of a built-in object. **Remove mine** deletes it.
+**Install a file** opens the module's own file picker (the one of the OMK WebUI addon: folders, sorting, search, the Download and Documents places), in the folder you used last, the first time in Download (`/sdcard/Download`, else wherever the phone keeps its download folder). It lists `.ko` files; **All files** shows the rest. The file you pick is checked that it is an arm64 kernel object named `rkpvb` built for exactly this kernel: its vermagic starts with this phone's `uname -r`, which the build sets from the dump. It keeps it in `/data/adb/rkp_mfr_auto/lkm/custom.ko`, where module updates leave it, and from then on **Hot load** and **Load at every boot** use it instead of a built-in object. **Remove mine** deletes it.
 
-Use **Load now** first. Turn on **Load at every boot** only after a manual load worked: an object for a kernel this different from GKI is less tested, and the boot guard ([RKP-08](troubleshooting.md#rkp-08)) is there for the worst case, not as the test.
+Use **Hot load** first. Turn on **Load at every boot** only after a Hot load worked: an object for a kernel this different from GKI is less tested, and the boot guard ([RKP-08](troubleshooting.md#rkp-08)) is there for the worst case, not as the test.
 
 ## After a kernel or ROM update
 

@@ -1,30 +1,38 @@
 #!/system/bin/sh
 MODDIR="${0%/*}"
 LOG="$MODDIR/last.log"
-CONF="/data/adb/rkp_mfr_auto.conf"
-MFR_FILE="/data/adb/rkp_mfr_auto.mfr"
-REAL_MFR_FILE="/data/adb/rkp_mfr_auto.real_mfr"
+# The module's own files live in one folder (paths.sh). On the boot run, move what an older version left loose in
+# /data/adb and drop the links its install left; each change is noted in logs/migrate.log.
+RKP_ADB="${RKP_TEST_ADB:-/data/adb}"
+. "$MODDIR/paths.sh" || exit 1
+if [ -z "$1" ]; then
+  _rkp_mig=$(rkp_migrate)
+  [ -n "$_rkp_mig" ] && printf '%s\n%s\n' "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)" "$_rkp_mig" >> "$RKP_LOGS/migrate.log" 2>/dev/null
+fi
+CONF="$RKP_STATE/conf"
+MFR_FILE="$RKP_STATE/mfr"
+REAL_MFR_FILE="$RKP_STATE/real_mfr"
 # OMK WebUI addon handshake (paired use only; RKP and OMK each work standalone without it). RKP_ABI is the capability
 # contract version - bump it when the fields OMK relies on change; RKP_CAPS lists the features this build guarantees.
 # OMK reads ABI_FILE / the RKP_ABI line in --status and requires a minimum before it trusts REAL_MFR and the status.
-ABI_FILE="/data/adb/rkp_mfr_auto.abi"
+ABI_FILE="$RKP_STATE/abi"
 RKP_ABI=2
 RKP_CAPS="real_mfr status hot_apply boot_recapture"
-EXCLUDE_FILE="/data/adb/rkp_mfr_auto.exclude"
-MODE_FILE="/data/adb/rkp_mfr_auto.mode"     # "white" = whitelist mode; anything else or missing = blacklist (default)
-CAM_AUTO_FILE="/data/adb/rkp_mfr_auto.cam_auto"
-REBOOT_FLAG="/data/adb/rkp_mfr_auto.reboot"
+EXCLUDE_FILE="$RKP_STATE/exclude"
+MODE_FILE="$RKP_STATE/mode"     # "white" = whitelist mode; anything else or missing = blacklist (default)
+CAM_AUTO_FILE="$RKP_STATE/cam_auto"
+REBOOT_FLAG="$RKP_STATE/reboot"
 # The WebUI's developer option: one line, until=<epoch seconds> (on for 7 days) or until=forever. Written by the
 # WebUI; --status reports it and removes it once its time is over.
-DEV_FLAG="/data/adb/rkp_mfr_auto.dev"
-DEBUG_LOG_FILE="/data/adb/rkp_mfr_auto.log"
-UPD_NOTE_FILE="/data/adb/rkp_mfr_auto.update.note"
-BOOT_DBG_FILE="/data/adb/rkp_mfr_auto.boot_dbg"
-IDLE_IDX_FILE="/data/adb/rkp_mfr_auto.idle_idx"
-HOT_APPLIED_FILE="/data/adb/rkp_mfr_auto.hot_applied"
+DEV_FLAG="$RKP_STATE/dev"
+DEBUG_LOG_FILE="$RKP_LOGS/log"
+UPD_NOTE_FILE="$RKP_STATE/update.note"
+BOOT_DBG_FILE="$RKP_STATE/boot_dbg"
+IDLE_IDX_FILE="$RKP_STATE/idle_idx"
+HOT_APPLIED_FILE="$RKP_STATE/hot_applied"
 # Advanced opt-in (no WebUI switch, on purpose): when this marker file exists, per-app mode is forced
 # on any phone (see the STOCK_GLOBAL_MFR block below). Create it from a root shell to turn it on.
-PER_APP_FILE="/data/adb/rkp_mfr_auto.per_app"
+PER_APP_FILE="$RKP_STATE/per_app"
 # Android 17+, only on the phones that keep ro.product.manufacturer stock (needs_stock_global): the keybox's
 # manufacturer is also written here. Nothing reads this prop by itself. The Zygisk part switches on libc's
 # "appcompat override" lookup inside Duck Detector's own process, and there every read of ro.product.manufacturer
@@ -38,10 +46,10 @@ OVERRIDE_MIN_SDK=37
 # Camera safety net (camera_crash_check): GLOBAL_STAMP is touched each time ro.product.manufacturer is changed for the
 # whole phone, and a camera service crash dump newer than it marks the phone in CAM_CRASH_FILE. A marked phone keeps
 # its own value from then on, as the phones in STOCK_RULES do. Delete CAM_CRASH_FILE to try the change again.
-CAM_CRASH_FILE="/data/adb/rkp_mfr_auto.cam_crash"
-GLOBAL_STAMP="/data/adb/rkp_mfr_auto.global_since"
+CAM_CRASH_FILE="$RKP_STATE/cam_crash"
+GLOBAL_STAMP="$RKP_STATE/global_since"
 TOMBSTONE_DIR="/data/tombstones"
-TMP_DIR="/data/adb/rkp_mfr_auto_tmp"
+TMP_DIR="$RKP_TMP"
 MODPROP="$MODDIR/module.prop"
 
 cur_boot_id() {
@@ -188,6 +196,16 @@ detect_zygisk_backend() {
 
 ZYGISK_BACKEND=$(detect_zygisk_backend)
 
+# Installed without Zygisk (customize.sh: the kernel object loaded on this phone instead): the kernel patch is the
+# module's engine. Only while no Zygisk is found; once one is, the module works the usual way again. LKM_MODE_FILE says
+# so for this boot to rkpvb_lkm.sh (written by the boot and hot-apply runs below).
+LKM_ONLY_FILE="$RKP_STATE/lkm_only"
+LKM_MODE_FILE="$RKP_STATE/lkm_mode"
+LKM_ONLY=0
+[ -z "$ZYGISK_BACKEND" ] && [ -f "$LKM_ONLY_FILE" ] && LKM_ONLY=1
+ENGINE="$ZYGISK_BACKEND"
+[ "$LKM_ONLY" = "1" ] && ENGINE="LKM"
+
 # Phones that need ro.product.manufacturer left as the phone maker set it. A vendor part there reads the
 # prop and breaks on another value: the camera service aborts and the phone's own camera closes. Such a part
 # is a native vendor process, not an app, and Zygisk never enters it, so no app list can help. Like the Pixel
@@ -254,7 +272,7 @@ EOF
 # Camera services are vendor programs named after camera + provider (AOSP, Qualcomm, Samsung, Meizu) or MediaTek's
 # camerahalserver. Only dumps newer than GLOBAL_STAMP count, so an old crash from before the change never does. A
 # false hit only keeps the prop stock (the camera is safe; a detector may show the manufacturer mismatch). It cannot
-# catch a camera that fails without crashing its service: there, `touch /data/adb/rkp_mfr_auto.per_app` does it.
+# catch a camera that fails without crashing its service: there, `touch $RKP_STATE/per_app` does it.
 # service.sh watches the dump folder while the prop is changed, so the switch happens within seconds, not at the next
 # boot. CAM_CRASH_NEW=1 when this run found it (logged once dlog exists).
 CAM_CRASH_NEW=0
@@ -298,7 +316,7 @@ fi
 # keep the phone's own manufacturer and are never disturbed). There is deliberately no WebUI toggle: in
 # per-app mode an app that is neither a built-in detector nor on the Apps list is NOT spoofed, so flipping
 # this blind can quietly change which apps pass. Enable it from a root shell instead:
-#   touch /data/adb/rkp_mfr_auto.per_app   (delete the file to return to the global default)
+#   touch $RKP_STATE/per_app   (delete the file to return to the global default)
 STOCK_GLOBAL_MFR=0
 needs_stock_global && STOCK_GLOBAL_MFR=1
 # The crash dumps are only looked through by the runs that may act on them; the read-only modes go by the mark.
@@ -313,6 +331,12 @@ fi
 if [ -f "$PER_APP_FILE" ] && [ "$STOCK_GLOBAL_MFR" = "0" ]; then
   STOCK_GLOBAL_MFR=1
   STOCK_REASON="per_app file"
+fi
+# LKM mode: no Zygisk to give apps the phone's own manufacturer back, so ro.product.manufacturer is not changed for the
+# whole phone; the kernel object gives the keybox's to the apps that should read it as they start (rkpvb_lkm.sh, mfr).
+if [ "$LKM_ONLY" = "1" ] && [ "$STOCK_GLOBAL_MFR" = "0" ]; then
+  STOCK_GLOBAL_MFR=1
+  STOCK_REASON="no Zygisk, kernel patch (LKM mode)"
 fi
 # The vendor prop toggle is hidden from the WebUI and forced off. Only rewrite
 # the config during a boot/apply run: read-only modes (--keybox, --status,
@@ -329,6 +353,7 @@ case "$1" in
       printf 'SPOOF_VENDOR_MFR=0\nSTOCK_GLOBAL_MFR=%s\nDEBUG_LOG=%s\n' "$STOCK_GLOBAL_MFR" "$DEBUG_LOG" > "$CONF" 2>/dev/null
       chmod 0644 "$CONF" 2>/dev/null
     fi
+    if [ "$LKM_ONLY" = "1" ]; then : > "$LKM_MODE_FILE" 2>/dev/null; chmod 0644 "$LKM_MODE_FILE" 2>/dev/null; else rm -f "$LKM_MODE_FILE"; fi
     ;;
 esac
 SPOOF_VENDOR_MFR=0
@@ -627,7 +652,7 @@ KS_MODULES=""
 KS_ENABLED_COUNT=0
 KS_PRIMARY=""
 TEESIM_MFR_OVERRIDE=""
-SEEN_FILE="/data/adb/rkp_mfr_auto.seen.$$"
+SEEN_FILE="$RKP_STATE/seen.$$"
 TMP_PROP=""
 ADDON_ZIP=""
 SU_RC=""
@@ -763,7 +788,9 @@ ks_display_name() {
   nm=""
   au=""
   uj=""
+  ver=""
   if [ -f "$prop" ]; then
+    ver=$(grep -iE '^version=' "$prop" 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d '\r')
     nm=$(grep -iE '^name=' "$prop" 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d '\r|;' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
     au=$(grep -iE '^author=' "$prop" 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d '\r|;' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
     uj=$(grep -iE '^updateJson=' "$prop" 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
@@ -781,6 +808,12 @@ ks_display_name() {
       ;;
   esac
 
+  # An unmodified Canary build of upstream (version "...-Canary", such as the daily OhMyKeymint Canary): only its version
+  # and update link differ, so it is credited to upstream's author (module.prop's author), not to the account whose
+  # update link it carries.
+  canary=0
+  case "$ver" in *-[Cc]anary) canary=1 ;; esac
+
   # Check if owner or trailing author differs from canonical upstream
   tag=""
   if [ -n "$owner" ]; then
@@ -793,7 +826,7 @@ ks_display_name() {
       TEESimulator:jingmatrix) is_up=1 ;;
       TEESimulatorRS:enginex0|TEESimulatorRS:jingmatrix|TEESimulatorRS:teesimulator|TEESimulatorRS:engstk) is_up=1 ;;
     esac
-    [ "$is_up" = "0" ] && tag="$owner"
+    [ "$is_up" = "0" ] && [ "$canary" = "0" ] && tag="$owner"
   fi
 
   if [ -z "$tag" ] && [ -n "$au" ]; then
@@ -808,7 +841,8 @@ ks_display_name() {
       TEESimulator:jingmatrix) is_up=1 ;;
       TEESimulatorRS:enginex0|TEESimulatorRS:jingmatrix|TEESimulatorRS:engstk) is_up=1 ;;
     esac
-    [ "$is_up" = "0" ] && [ -n "$last_au" ] && tag="$last_au"
+    # a fork credits its own author; a Canary build of upstream credits upstream's
+    if [ -n "$last_au" ] && { [ "$is_up" = "0" ] || [ "$canary" = "1" ]; }; then tag="$last_au"; fi
   fi
 
   if [ -n "$tag" ]; then
@@ -1095,25 +1129,46 @@ update_module_desc() {
     BDBG=$(read_boot_val "$BOOT_DBG_FILE")
     [ "$BDBG" = "0" ] && NEED_REBOOT=1
   fi
+  # Which variant gives apps the manufacturer, the same rule as the WebUI's Mode line (modeInfo in index.html): the
+  # kernel object (LKM) when it is loaded and its manufacturer path is on for the zygote running now, Zygisk otherwise.
+  # With both, Zygisk still serves the apps the kernel cannot (rkpvb_lkm.sh writes "on|off <why> <kernel> <zygisk>").
+  # The object loads late (service.sh), so rkpvb_lkm.sh refreshes this line (--refresh-desc) when that path changes.
+  VARIANT="Zygisk"
+  if [ "$LKM_ONLY" = "1" ]; then
+    VARIANT="LKM"
+  elif grep -q '^rkpvb ' "${RKPVB_TEST_PROC_MODULES:-/proc/modules}" 2>/dev/null; then
+    _vs=""; _vz=0
+    [ -f "$RKP_STATE/mfr_state" ] && read -r _vs _vr _vk _vz < "$RKP_STATE/mfr_state"
+    _vzp=$(pidof zygote64 2>/dev/null); _vzp=${RKPVB_TEST_ZYGOTE:-${_vzp%% *}}
+    if [ "$_vs" = on ] && [ "$(sed -n '1s/^zp=//p' "$RKP_STATE/mfr_kmap" 2>/dev/null)" = "$_vzp" ]; then
+      case "${_vz:-0}" in ''|0|*[!0-9]*) VARIANT="LKM" ;; *) VARIANT="LKM + Zygisk" ;; esac
+    fi
+  fi
+  # the label on the card: the variant, then the Zygisk in use (or idle when the kernel does it all)
+  ENGINE_SHOW="$VARIANT"
+  case "$VARIANT" in
+    Zygisk|"LKM + Zygisk") [ -n "$ZYGISK_BACKEND" ] && ENGINE_SHOW="$VARIANT · $ZYGISK_BACKEND" ;;
+    LKM) [ -n "$ZYGISK_BACKEND" ] && ENGINE_SHOW="LKM · $ZYGISK_BACKEND idle" ;;
+  esac
   OWNER_STR=""
   if [ -n "$KB_OWNER" ]; then
     OWNER_STR=" | ${KB_OWNER}"
   elif [ -n "$KS_PRIMARY" ]; then
     OWNER_STR=" | ${KS_PRIMARY}"
   fi
-  if [ -z "$ZYGISK_BACKEND" ]; then
+  if [ -z "$ENGINE" ]; then
     DESC="❌ Error: Zygisk missing — install ReZygisk, Zygisk Next, BreZygisk, or Magisk Zygisk"
   elif [ -z "$KB" ]; then
-    DESC="❌ Error: No keybox found (${ZYGISK_BACKEND}${OWNER_STR}) — waiting for keybox.xml"
+    DESC="❌ Error: No keybox found (${ENGINE_SHOW}${OWNER_STR}) — waiting for keybox.xml"
   elif [ "$IS_RKP" -eq 1 ] && [ -z "$MFR" ]; then
-    DESC="❌ Error: RKP keybox has no valid manufacturer (${ZYGISK_BACKEND}${OWNER_STR})"
+    DESC="❌ Error: RKP keybox has no valid manufacturer (${ENGINE_SHOW}${OWNER_STR})"
   elif [ "$IS_RKP" -eq 1 ] && [ -z "$RP" ]; then
-    DESC="❌ Error: resetprop not found (${ZYGISK_BACKEND}${OWNER_STR})"
+    DESC="❌ Error: resetprop not found (${ENGINE_SHOW}${OWNER_STR})"
   elif [ "$NEED_REBOOT" = "1" ]; then
     if [ "$IS_RKP" -eq 0 ]; then
-      DESC="🔁 Needs reboot — Standby, non-RKP keybox (${ZYGISK_BACKEND}${OWNER_STR})"
+      DESC="🔁 Needs reboot — Standby, non-RKP keybox (${ENGINE_SHOW}${OWNER_STR})"
     else
-      DESC="🔁 Needs reboot — ${ZYGISK_BACKEND} | RKP: ${MFR}${OWNER_STR}"
+      DESC="🔁 Needs reboot — ${ENGINE_SHOW} | RKP: ${MFR}${OWNER_STR}"
     fi
   elif [ "$IS_RKP" -eq 0 ]; then
     IDLE_IDX=$(read_boot_val "$IDLE_IDX_FILE")
@@ -1123,23 +1178,23 @@ update_module_desc() {
       write_boot_val "$IDLE_IDX_FILE" "$IDLE_IDX"
     fi
     case "$IDLE_IDX" in
-      1) DESC="☕ Idle — Standard keybox, taking a break (${ZYGISK_BACKEND}${OWNER_STR})" ;;
-      2) DESC="🛡️ All good — Non-RKP keybox, no spoofing needed (${ZYGISK_BACKEND}${OWNER_STR})" ;;
-      3) DESC="🌙 Resting — Non-RKP keybox, nothing to spoof (${ZYGISK_BACKEND}${OWNER_STR})" ;;
-      *) DESC="💤 Standby — Non-RKP keybox, nothing to spoof (${ZYGISK_BACKEND}${OWNER_STR})" ;;
+      1) DESC="☕ Idle — Standard keybox, taking a break (${ENGINE_SHOW}${OWNER_STR})" ;;
+      2) DESC="🛡️ All good — Non-RKP keybox, no spoofing needed (${ENGINE_SHOW}${OWNER_STR})" ;;
+      3) DESC="🌙 Resting — Non-RKP keybox, nothing to spoof (${ENGINE_SHOW}${OWNER_STR})" ;;
+      *) DESC="💤 Standby — Non-RKP keybox, nothing to spoof (${ENGINE_SHOW}${OWNER_STR})" ;;
     esac
   else
     # Already matched: the keybox's manufacturer already is the phone's own, so nothing is spoofed. Read the phone's real
     # manufacturer from the vendor partition (not spoofed), then the saved value, and compare it with the keybox, ignoring case.
     _realm=$(getprop ro.product.vendor.manufacturer 2>/dev/null); [ -n "$_realm" ] || _realm=$(head -n 1 "$REAL_MFR_FILE" 2>/dev/null | tr -d '\r')
     if [ -n "$_realm" ] && [ "$(printf '%s' "$_realm" | tr 'A-Z' 'a-z')" = "$(printf '%s' "$MFR" | tr 'A-Z' 'a-z')" ]; then
-      DESC="✅ Already matched — ${ZYGISK_BACKEND} | keybox: ${MFR}, no spoofing needed${OWNER_STR}"
+      DESC="✅ Already matched — ${ENGINE_SHOW} | keybox: ${MFR}, no spoofing needed${OWNER_STR}"
     else
       # the camera note only where it applies: a Pixel or Pixel-based ROM with the real Pixel Camera (list not empty)
       CAM_NOTE=""; [ -s "$CAM_AUTO_FILE" ] && CAM_NOTE=" (Pixel Camera excluded)"
       # and a word on the phones where ro.product.manufacturer is left stock, so a screenshot of the card tells
       [ "$STOCK_GLOBAL_MFR" = "1" ] && CAM_NOTE="$CAM_NOTE (system manufacturer stock)"
-      DESC="✅ Active — ${ZYGISK_BACKEND} | RKP: ${MFR}${OWNER_STR}${CAM_NOTE}"
+      DESC="✅ Active — ${ENGINE_SHOW} | RKP: ${MFR}${OWNER_STR}${CAM_NOTE}"
     fi
   fi
   # A newer release the WebUI found when the user checked (one line, written by the WebUI, removed by every install)
@@ -1359,7 +1414,7 @@ emit_diag_log() {
 if [ "$1" = "--export-log" ] || [ "$1" = "--export-log-public" ]; then
   TS=$(date '+%Y%m%d_%H%M%S' 2>/dev/null || echo "latest")
   if [ "$1" = "--export-log" ]; then
-    OUT_DIR="/data/adb/rkp_mfr_auto_export"
+    OUT_DIR="$RKP_EXPORT"
     mkdir -p "$OUT_DIR" 2>/dev/null
     chmod 0700 "$OUT_DIR" 2>/dev/null
   else
@@ -1646,8 +1701,8 @@ if [ "$1" = "--save-log" ]; then
     echo "=== Last boot log ($LOG) ==="
     if [ -f "$LOG" ]; then cat "$LOG"; else echo "(none)"; fi
     echo ""
-    echo "=== Updater output (/data/adb/rkp_mfr_auto.update.log) ==="
-    if [ -s /data/adb/rkp_mfr_auto.update.log ]; then cat /data/adb/rkp_mfr_auto.update.log; else echo "(none)"; fi
+    echo "=== Updater output ($RKP_LOGS/update.log) ==="
+    if [ -s $RKP_LOGS/update.log ]; then cat $RKP_LOGS/update.log; else echo "(none)"; fi
     echo ""
     echo "=== Downloaders (first one is tried first) ==="
     dl_tools | tr '\n' ' '; echo ""
@@ -1669,7 +1724,7 @@ if [ "$1" = "--save-log" ]; then
       for p in bp_addr duck_uid apps debug; do
         [ -r "/sys/module/rkpvb/parameters/$p" ] && echo "param $p=$(cat "/sys/module/rkpvb/parameters/$p" 2>/dev/null)"
       done
-      echo "picked apps (/data/adb/rkp_mfr_auto.vb_apps): $(tr '\n' ' ' < /data/adb/rkp_mfr_auto.vb_apps 2>/dev/null)"
+      echo "picked apps ($RKP_STATE/vb_apps): $(tr '\n' ' ' < $RKP_STATE/vb_apps 2>/dev/null)"
       ls -la "$MODDIR/lkm/ko" 2>/dev/null
       echo "--- kernel log (rkpvb), last 150 lines"
       dmesg 2>/dev/null | grep 'rkpvb' | tail -n 150
@@ -1757,7 +1812,7 @@ sha_of() {
 # fetch    downloads the zip (only from this repository's GitHub releases) and checks that it is this module
 # install  runs the manager's own installer (KernelSU, APatch or Magisk) on that zip. The installer keeps the
 #          hot-install rule: when the native Zygisk code did not change nothing needs a reboot, otherwise the
-#          module card and the WebUI banner ask for one. The installer's output is in /data/adb/rkp_mfr_auto.update.log.
+#          module card and the WebUI banner ask for one. The installer's output is in $RKP_LOGS/update.log.
 # Prints UPD_RESULT=ok|<reason>; after install also UPD_APPLY=hot (live now) or reboot (reboot needed).
 if [ "$1" = "--self-update" ]; then
   SU_BASE="https://github.com/Najip/RKP-Mfr-Auto-Match/releases/download/"
@@ -1765,9 +1820,9 @@ if [ "$1" = "--self-update" ]; then
   mkdir -p "$SU_DIR" 2>/dev/null && chmod 0700 "$SU_DIR" 2>/dev/null
   SU_ZIP="$SU_DIR/rkp_mfr_auto_update.zip"
   SU_PART="$SU_ZIP.part"
-  SU_LOG="${RKP_TEST_ADB:-/data/adb}/rkp_mfr_auto.update.log"
+  SU_LOG="$RKP_LOGS/update.log"
   # Live progress for the WebUI (read while an update runs): what the downloader tries, then the installer's own output.
-  SU_PROG="${RKP_TEST_ADB:-/data/adb}/rkp_mfr_auto.update.progress"
+  SU_PROG="$RKP_STATE/update.progress"
   su_ours() { [ -f "$1" ] && unzip -p "$1" module.prop 2>/dev/null | tr -d '\r' | grep -q '^id=rkp_mfr_auto$'; }
   case "$2" in
     fetch)
@@ -1812,7 +1867,7 @@ if [ "$1" = "--self-update" ]; then
       if [ "${SU_EXIT:-1}" = 0 ]; then
         # customize.sh clears the reboot flag on a hot install and sets it when the Zygisk code changed.
         SU_ADB="${RKP_TEST_ADB:-/data/adb}"
-        if [ -f "$SU_ADB/rkp_mfr_auto.reboot" ]; then
+        if [ -f "$RKP_STATE/reboot" ]; then
           echo "- Done: the Zygisk code changed, reboot to load it" >> "$SU_PROG"
           echo "UPD_APPLY=reboot"
         else
@@ -1999,6 +2054,7 @@ if [ "$1" = "--status" ]; then
   [ "$BOOT_DEBUG_LOG" = "1" ] || BOOT_DEBUG_LOG=0
   echo "BOOT_DEBUG_LOG=$BOOT_DEBUG_LOG"
   echo "ZYGISK_BACKEND=$ZYGISK_BACKEND"
+  echo "LKM_ONLY=$LKM_ONLY"
   echo "PENDING_REBOOT=$PENDING_REBOOT"
   echo "KEYSTORE_MODULE=${KB_OWNER:-${KS_PRIMARY:-}}"
   echo "KEYSTORE_MODULES=$KS_MODULES"
@@ -2039,7 +2095,7 @@ fi
 printf '%s\n' "$RKP_ABI" > "$ABI_FILE"
 chmod 0644 "$ABI_FILE" 2>/dev/null
 
-if [ -z "$ZYGISK_BACKEND" ]; then
+if [ -z "$ENGINE" ]; then
   rm -f "$MFR_FILE"
   update_module_desc
   echo "Zygisk backend missing; install ReZygisk / Zygisk Next / BreZygisk / Magisk Zygisk" > "$LOG"
@@ -2148,7 +2204,7 @@ if [ -n "$RP" ]; then
   # kept equal to the keybox manufacturer, so it can never hold a third value.
   _sdk=$(getprop ro.build.version.sdk 2>/dev/null)
   case "$_sdk" in ''|*[!0-9]*) _sdk=0 ;; esac
-  if [ "$_sdk" -ge "$OVERRIDE_MIN_SDK" ]; then
+  if [ "$_sdk" -ge "$OVERRIDE_MIN_SDK" ] && [ "$LKM_ONLY" != "1" ]; then
     _want_m=0; [ "$STOCK_GLOBAL_MFR" = "1" ] && _want_m=1
     _want_a=0; [ "$ATTEST_MFR" != "$MFR" ] && _want_a=1
     for _o in "$OVERRIDE_PROP:$_want_m" "$OVERRIDE_ATTEST_PROP:$_want_a"; do
@@ -2173,6 +2229,8 @@ update_module_desc
 
 dlog "apply mode=${1:-boot} zygisk=${ZYGISK_BACKEND:-missing} kb=$KB mfr=$MFR attest_mfr=$ATTEST_MFR real_mfr=${REAL_MFR:-none} rp=${RP:-none} vendor=$SPOOF_VENDOR_MFR stock_global=$STOCK_GLOBAL_MFR${STOCK_REASON:+ ($STOCK_REASON)}"
 
+ENGINE_LOG="Zygisk ($ZYGISK_BACKEND)"
+[ "$LKM_ONLY" = "1" ] && ENGINE_LOG="LKM (no Zygisk; the kernel patch gives apps the keybox's manufacturer)"
 if [ "$1" = "--hot-apply" ]; then
   detect_pixel_camera
   IS_FIRST=0
@@ -2205,8 +2263,8 @@ if [ "$1" = "--hot-apply" ]; then
       dlog "hot-apply cleared Pixel Camera cache: $cp"
     done < "$CAM_AUTO_FILE"
   fi
-  echo "Zygisk ($ZYGISK_BACKEND): hot-updated mfr=$MFR from $KB" > "$LOG"
-  MSG="Updated RKP mfr=$MFR for $ZYGISK_BACKEND"
+  echo "$ENGINE_LOG: hot-updated mfr=$MFR from $KB" > "$LOG"
+  MSG="Updated RKP mfr=$MFR for $ENGINE"
   EXTRA=""
   if [ "$IS_FIRST" = "0" ]; then
     [ "$CAM_CLEARED" = "1" ] && EXTRA="Pixel Camera restarted & cache cleared"
@@ -2222,5 +2280,5 @@ if [ "$1" = "--hot-apply" ]; then
 else
   STOCK_LOG=""; [ "$STOCK_GLOBAL_MFR" = "1" ] && STOCK_LOG=", system manufacturer kept stock"
   [ -f "$CAM_CRASH_FILE" ] && [ "$STOCK_GLOBAL_MFR" = "1" ] && STOCK_LOG="$STOCK_LOG after a camera crash"
-  echo "Zygisk ($ZYGISK_BACKEND): mfr=$MFR from $KB (per-app, Pixel Camera excluded${STOCK_LOG})" > "$LOG"
+  echo "$ENGINE_LOG: mfr=$MFR from $KB (per-app, Pixel Camera excluded${STOCK_LOG})" > "$LOG"
 fi

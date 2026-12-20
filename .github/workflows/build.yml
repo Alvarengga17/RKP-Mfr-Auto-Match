@@ -182,6 +182,13 @@ jobs:
             echo "${BASE_VER}-pre.$((max_n + 1))"
           }
 
+          # Canary versions are short: vX.Y.Z-canary-<build number>, the same in the release tag, module.prop and the
+          # WebUI. A re-run of the same build keeps its number, so it adds the attempt (-canary-87.2) and never reuses a
+          # tag (with immutable releases a tag name can never be used twice). "-canary-" stays in it: that is how the
+          # WebUI, also older installed ones, tells a canary from a pre-release.
+          CANARY_N="${GITHUB_RUN_NUMBER}"
+          if [[ "${GITHUB_RUN_ATTEMPT:-1}" -gt 1 ]]; then CANARY_N="${CANARY_N}.${GITHUB_RUN_ATTEMPT}"; fi
+
           if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
             MODE="${{ inputs.mode }}"
             TAG="${{ inputs.tag }}"
@@ -191,12 +198,12 @@ jobs:
               elif [[ "$MODE" == "pre" ]]; then
                 TAG="$(next_pre_tag)"
               else
-                TAG="${BASE_VER}-canary-${SHORT_SHA}"
+                TAG="${BASE_VER}-canary-${CANARY_N}"
               fi
             fi
           elif [[ "${GITHUB_EVENT_NAME}" == "pull_request" ]]; then
             MODE="ci"
-            TAG="${BASE_VER}-canary-${SHORT_SHA}"
+            TAG="${BASE_VER}-canary-${CANARY_N}"
           elif [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
             TAG="${GITHUB_REF_NAME}"
             if [[ "$TAG" == *-* ]]; then
@@ -207,7 +214,7 @@ jobs:
           else
             # Push to main runs as a canary CI build; publish Pre-release/Release manually or via Promote Build
             MODE="ci"
-            TAG="${BASE_VER}-canary-${SHORT_SHA}"
+            TAG="${BASE_VER}-canary-${CANARY_N}"
           fi
 
           ARTIFACT_NAME="rkp-mfr-auto-canary-${BASE_VER}-${SHORT_SHA}"
@@ -265,6 +272,9 @@ jobs:
             cp "lkm/helper/libs/$abi/rkpvb_va" "module/lkm/helper/$abi/rkpvb_va"
             chmod 755 "module/lkm/helper/$abi/rkpvb_va"
           done
+          # Build.MANUFACTURER's String in zygote64 (rkpvb_jstr_diag_v2.sh): arm64 only
+          cp lkm/helper/libs/arm64-v8a/rkpvb_jstr module/lkm/helper/arm64-v8a/rkpvb_jstr
+          chmod 755 module/lkm/helper/arm64-v8a/rkpvb_jstr
           ls -lhR module/lkm/helper/
 
       - name: Fetch and stage LKM objects + loader
@@ -324,17 +334,15 @@ jobs:
             echo "commit: ${GITHUB_SHA}"
           } > /tmp/canary_notes.md
 
-          # One release per build, so its date is the time of this deploy and no tag has to be moved or reused: with
-          # "immutable releases" turned on, a tag name can never be used a second time, not even after its release is
-          # deleted. The release tag therefore carries the run number (vX.Y.Z-canary-<commit>-b<run>), so building the
-          # same commit again (Run workflow twice) never hits a name that is already taken. The zip name and module.prop
-          # keep vX.Y.Z-canary-<commit>: that and the versionCode below are what the WebUI's canary check reads, and it
-          # only needs "-canary-" in the tag. An existing release is never deleted before the new one exists.
-          REL_TAG="${TAG}-b${GITHUB_RUN_NUMBER}"
+          # One release per build, so its date is the time of this deploy and no tag has to be moved or reused. The
+          # tag is the short canary version itself (vX.Y.Z-canary-<build>). The zip keeps the name older WebUIs look
+          # for (rkp-mfr-auto-canary-vX.Y.Z-<commit>.zip), with the versionCode below. An existing release is never
+          # deleted before the new one exists.
+          REL_TAG="${TAG}"
           gh release create "$REL_TAG" "$ZIP" \
             --prerelease --latest=false \
             --target "${GITHUB_SHA}" \
-            --title "RKP Manufacturer Auto-Match canary ${TAG} (build ${GITHUB_RUN_NUMBER})" \
+            --title "RKP Manufacturer Auto-Match ${TAG}" \
             --notes-file /tmp/canary_notes.md
 
           # Only after the new one exists: delete the older canary releases (and their tags when the repository allows it).

@@ -125,7 +125,7 @@ its data folder). Nothing switches Duck off: the WebUI shows its switch on and
 greyed out.
 
 **Plus the apps picked in the WebUI** (Apps tab, switch at the top on *Boot
-state*), saved one package per line in `/data/adb/rkp_mfr_auto.vb_apps`. The
+state*), saved one package per line in `/data/adb/rkp_mfr_auto/state/vb_apps`. The
 loader turns the installed ones into `uid:package` pairs from `packages.list`
 and passes them in the `apps` parameter (`kernel/rkpvb_apps.h`, at most 32,
 root-only `0600`). The value is parsed whole or refused whole (a uid outside the
@@ -189,7 +189,7 @@ boot, on demand (and is also why hot load is natural here).
 ### Load at boot
 
 `service.sh` runs `rkpvb_lkm.sh boot` in the background, only when
-`/data/adb/rkp_mfr_auto.vb_lkm_auto` exists. It runs shortly after
+`/data/adb/rkp_mfr_auto/state/vb_lkm_auto` exists. It runs shortly after
 `sys.boot_completed`, which on a phone with a lock screen is **before the first
 unlock**: credential-encrypted storage (`/data/data` = `/data/user/0`) is still
 locked and package folder names there do not resolve. The first build read
@@ -198,9 +198,9 @@ silently. The uid now comes from `/data/system/packages.list` (then
 `/data/user_de/0/<pkg>`, device-encrypted), both readable at the lock screen.
 
 Boot mode retries every 5 s for about a minute on `no-duck`/`no-va`, writes its
-result to `/data/adb/rkp_mfr_auto.vb_lkm_boot` (`status` prints it as
+result to `/data/adb/rkp_mfr_auto/state/vb_lkm_boot` (`status` prints it as
 `RKPVB_BOOT`, the WebUI as *At last boot*), and keeps a guard file
-(`rkp_mfr_auto.vb_lkm_guard`) from just before `insmod` until 15 s after a
+(`state/vb_lkm_guard`) from just before `insmod` until 15 s after a
 successful load. Finding the guard at the next boot means that boot died while
 loading: boot mode deletes the opt-in flag instead of loading, and reports
 `boot-guard`.
@@ -220,7 +220,7 @@ Nothing is committed prebuilt; the committed tree carries only sources and
 
 A custom kernel from a GKI branch whose `uname -r` leaves out the KMI gets no object
 from the automatic choice. `rkpvb_lkm.sh setkmi <kmi>` pins one of the built-in
-objects instead (`/data/adb/rkp_mfr_auto.vb_lkm_kmi`). `rkpvb_lkm.sh make <partition|file>`
+objects instead (`/data/adb/rkp_mfr_auto/state/vb_lkm_kmi`). `rkpvb_lkm.sh make <partition|file>`
 reads the kernel out of the boot image (header v0 to v4; LZ4 unpacked by the helper,
 gzip by the phone's zcat; init_boot carries none, so its slot's boot is read), takes
 its release and the module vermagic string from the kernel image, refuses a kernel
@@ -238,7 +238,7 @@ runs `tools/custom-lkm/build.sh` on it (matching AOSP clang or GCC 4.9, the
 phone's config, `modules_prepare` only, so no symbol CRCs; `UTS_RELEASE` set to
 the phone's `uname -r`); `rkpvb_lkm.sh install` takes the result only when it is
 an arm64 `rkpvb` object whose vermagic starts with that `uname -r`, keeps it in
-`/data/adb/rkp_mfr_auto_lkm/custom.ko`, and refuses to load it again once the
+`/data/adb/rkp_mfr_auto/lkm/custom.ko`, and refuses to load it again once the
 kernel changes. For those kernels the source compiles from 4.9 on (headers that
 moved in 4.11, `task_work_add`'s bool before 5.10, no `untagged_addr` before
 5.4), hooks through tracepoints (`task_rename`, `sched_process_fork`) when
